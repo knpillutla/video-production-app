@@ -1,0 +1,179 @@
+{
+  "platforms": {
+    "openai": {
+      "api_key": ""
+    },
+    "fal": {
+      "api_key": "",
+      "media_hosts": [
+        "fal.media",
+        "v3.fal.media"
+      ]
+    },
+    "gemini": {
+      "api_key": ""
+    },
+    "musicapi": {
+      "api_key": "",
+      "media_hosts": [
+        "cdn1.suno.ai",
+        "cdn2.suno.ai"
+      ]
+    },
+    "elevenlabs": {
+      "api_key": ""
+    },
+    "stability": {
+      "api_key": ""
+    }
+  },
+  "roles": {
+    "text": {
+      "platform": "openai",
+      "model": "gpt-6.1-sol",
+      "enabled": false
+    },
+    "image": {
+      "platform": "fal",
+      "model": "fal-ai/z-image/turbo",
+      "enabled": false
+    },
+    "video": {
+      "platform": "fal",
+      "model": "fal-ai/kling-video/v2.5-turbo/pro/image-to-video",
+      "enabled": false
+    },
+    "music": {
+      "platform": "musicapi",
+      "model": "sonic-v6",
+      "enabled": false
+    },
+    "lip_sync": {
+      "platform": "fal",
+      "model": "fal-ai/sync-lipsync/v2",
+      "enabled": false
+    },
+    "lyrics": {
+      "model": "gpt-6.1-sol",
+      "enabled": false,
+      "platform": "openai"
+    },
+    "brief": {
+      "model": "gpt-6.1-sol",
+      "enabled": false,
+      "platform": "openai"
+    },
+    "character_image": {
+      "platform": "fal",
+      "model": "fal-ai/flux-2/edit",
+      "enabled": false
+    },
+    "cinematic_video": {
+      "platform": "fal",
+      "model": "fal-ai/kling-video/o3/standard/reference-to-video",
+      "enabled": false
+    }
+  },
+  "pricing": {
+    "openai_text": {
+      "model": "gpt-6.1-sol",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "note": "Standard text rate for short prompts; cached, priority and long-context rates differ.",
+      "input_usd_per_million": 2,
+      "output_usd_per_million": 10
+    },
+    "openai_lyrics": {
+      "model": "gpt-6.1-sol",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "note": "Standard text rate for short prompts; cached, priority and long-context rates differ.",
+      "input_usd_per_million": 2,
+      "output_usd_per_million": 10
+    },
+    "gemini_lyrics": {
+      "model": "gemini-2.5-flash",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "note": "Paid standard text input/output; output includes thinking tokens.",
+      "input_usd_per_million": 0.3,
+      "output_usd_per_million": 2.5
+    },
+    "musicapi_music": {
+      "model": "sonic-v6",
+      "verified_on": "2026-11-05",
+      "basis": "estimate",
+      "source": "https://musicapi.ai/pricing",
+      "note": "Studio reserve per generation call returning two songs. Published create operation is 20 credits; dollar value depends on subscription/top-up plan. Legacy IDs may map to v6.",
+      "usd_per_generation": 0.25
+    },
+    "elevenlabs_music": {
+      "model": "music_v1",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://elevenlabs.io/pricing/api",
+      "note": "Public Music rate $0.15/minute converted to seconds; account terms, minimums and taxes may differ.",
+      "usd_per_second": 0.0025
+    },
+    "stability_music": {
+      "model": "stable-audio-2.5",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://docs.stability.ai/pricing",
+      "note": "8 credits per generation at $0.01/credit.",
+      "usd_per_generation": 0.08
+    },
+    "openai_image": {
+      "model": "gpt-image-2.6-sunburst",
+      "verified_on": "2026-11-05",
+      "basis": "estimate",
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "note": "Studio USD reserve per single 1536x1024 low-quality image, including reference input allowance. Token-based billing varies with references and usage; this is not a fixed OpenAI tariff or cost ceiling.",
+      "usd_per_generation": 1
+    },
+    "fal_image": {
+      "note": "$0.005 per megapixel; one-megapixel reserve for a 1280x768 image, 8 steps, prompt expansion disabled.",
+      "source": "https://fal.ai/models/fal-ai/z-image/turbo",
+      "usd_per_generation": 0.005,
+      "basis": "estimate",
+      "verified_on": "2026-11-06",
+      "model": "fal-ai/z-image/turbo"
+    },
+    "fal_video": {
+      "model": "fal-ai/kling-video/v2.5-turbo/pro/image-to-video",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://fal.ai/models/fal-ai/kling-video/v2.5-turbo/pro/image-to-video",
+      "note": "5 or 10 seconds, $0.07/output second.",
+      "usd_per_second": 0.07
+    },
+    "fal_lip_sync": {
+      "model": "fal-ai/sync-lipsync/v2",
+      "verified_on": "2026-11-05",
+      "basis": "published",
+      "source": "https://fal.ai/models/fal-ai/sync-lipsync/v2",
+      "note": "Standard lipsync-2 is $3/minute, converted to seconds; not the Pro variant.",
+      "usd_per_second": 0.05
+    }
+  },
+  "services": {
+    "google_oauth": {
+      "client_id": "",
+      "client_secret": ""
+    },
+    "youtube_oauth": {
+      "client_id": "",
+      "client_secret": "",
+      "token_encryption_key": "",
+      "allow_public": false
+    },
+    "azure_blob": {
+      "account_url": "",
+      "container": "musicstudio",
+      "connection_string": ""
+    }
+  }
+}

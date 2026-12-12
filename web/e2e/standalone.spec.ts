@@ -1,0 +1,33 @@
+import {test,expect} from '@playwright/test';
+
+test('still production starts from context without an artist',async({page})=>{
+ await page.goto('/');
+ await page.getByLabel('Studio access token').fill(process.env.MUSICSTUDIO_API_TOKEN!);
+ await page.getByRole('button',{name:'Open workspace'}).click();
+ await page.goto('/productions');
+ await page.getByRole('button',{name:'New production',exact:true}).click();
+ await expect(page.getByLabel('Production type',{exact:true})).toHaveValue('music_video_still');
+ await expect(page.getByLabel('Production performer')).toHaveCount(0);
+ await page.getByRole('button',{name:'Continue with selected type'}).click();
+ await expect(page).toHaveURL(/create-song\?type=music_video_still/);
+ await page.getByLabel('Song name',{exact:true}).fill('Standalone devotional '+Date.now());
+ await page.getByLabel('Theme / purpose').selectOption('spiritual_devotional');
+ await page.getByLabel('Subject',{exact:true}).fill('Shirdi Sai Baba');
+ await page.getByLabel('World / setting').selectOption('fantasy');
+ await page.getByLabel('Image count').fill('3');
+ await page.getByLabel('Visual grandeur').selectOption('epic');
+ await page.getByText('Provide my own brief override',{exact:true}).click();
+ await page.getByLabel('Brief override (optional)').fill('Dignified Telugu devotional melody in a luminous spacious fantasy temple.');
+ await page.getByRole('button',{name:'Prepare brief plan',exact:true}).click();
+ await expect(page.getByText('Brief generation reserve:',{exact:false})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Approve LLM & build briefs'})).toHaveCount(0);
+ await page.screenshot({path:'test-results/standalone-brief-review.png',fullPage:true});
+ await page.getByLabel('Image brief — user override').fill('Epic luminous Telugu devotional fantasy temple with spacious dignified composition.');
+ await page.getByRole('button',{name:'Use reviewed briefs & start song flow'}).click();
+ await expect(page).toHaveURL(/lyrics\/.+setup=lyrics-provider-disabled/);
+ await page.goto('/productions');
+ const card=page.locator('.production-card').filter({hasText:'Standalone devotional'}).first();
+ await expect(card).toBeVisible();
+ await card.click();
+ await expect(page).toHaveURL(/\/songs\//);
+});

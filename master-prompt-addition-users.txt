@@ -1,0 +1,770 @@
+# CODEX ADDENDUM — CUSTOM CREATIVE PROMPTS, GOOGLE SIGN-IN, MULTI-USER SECURITY AND ARTIFACT OWNERSHIP
+
+## IMPORTANT CONTEXT
+
+You are already implementing the AI Music Video Studio master specification.
+
+Continue the existing implementation.
+
+DO NOT restart the project, discard existing work, or rebuild completed modules unnecessarily.
+
+Integrate these additional requirements into the existing architecture.
+
+These requirements are mandatory for production readiness and take precedence over earlier assumptions that the application is single-user.
+
+The application must be a secure, multi-user platform supporting Google Sign-In, per-user data isolation, ownership-aware media storage, user administration, and customizable AI generation instructions.
+
+Preserve the existing technology stack:
+- React + TypeScript + Vite
+- FastAPI
+- PostgreSQL 17
+- SQLAlchemy 2.x
+- Alembic
+- Redis and Celery
+- Python Typer CLI
+- Docker Compose
+- Azure Container Apps
+- AKS
+- Local filesystem storage
+- Azure Blob Storage
+
+## 1. CUSTOM CREATIVE PROMPT INPUTS
+
+Every major AI-assisted production workflow must provide an optional text box where users can enter additional creative instructions.
+
+Examples:
+
+### Artist Creation
+
+"Create a fictional Telugu male singer, approximately 30 years old, with a warm expression, medium-length hair, traditional styling, and a premium cinematic appearance."
+
+### Lyrics Generation
+
+"Write a nostalgic Telugu romantic song about childhood friendship becoming love. Use simple Telugu vocabulary, an emotional pallavi, and three charanams."
+
+### Music Generation
+
+"Use acoustic guitar, flute, violin, soft percussion, and a warm nostalgic arrangement. Keep the tempo relaxed and the vocals expressive."
+
+### Script and Story Generation
+
+"Create a romantic story set in a South Indian village during monsoon season. Include childhood memories, emotional separation, and a reunion."
+
+### Clothing
+
+"All seven band members should wear coordinated cream and gold traditional outfits, with subtle individual variations."
+
+### Stage and Environment
+
+"Create an elegant outdoor Telugu music concert during sunset, with a traditional mandapam-inspired stage, warm golden lighting, and tasteful floral decorations."
+
+### Cinematography
+
+"Use slow cinematic camera movement, expressive singer close-ups, wide establishing shots, and dramatic lighting during the chorus."
+
+### Concert Production
+
+"Create a premium 45-minute acoustic concert with warm lighting, intimate audience seating, a wooden stage, and smooth transitions between songs."
+
+### Thumbnail Generation
+
+"Create an emotional close-up of the singer with a rain-soaked background, cinematic contrast, and space for Telugu title text."
+
+These examples are illustrative, not hardcoded defaults.
+
+## 2. PROMPT INPUT UI REQUIREMENTS
+
+Add an optional **Additional Creative Instructions** text area to relevant screens.
+
+Support:
+- Artist creation
+- Character generation
+- Lyrics Studio
+- Music Studio
+- Story and script generation
+- Production creation
+- Costume selection
+- Stage design
+- Lighting design
+- Cinematic Director
+- Shot generation
+- Concert production
+- Thumbnail Studio
+- YouTube title generation
+- Video regeneration
+
+Provide:
+- Multiline text entry
+- Unicode support
+- Telugu, Tamil, Kannada, Malayalam, Hindi and English
+- Character limits
+- Input validation
+- Save draft
+- Reusable prompt presets
+- Prompt history
+- Per-project prompt overrides
+- Clear/reset controls
+- Preview of interpreted instructions
+- Version history
+
+Users must not be required to enter additional instructions.
+
+When the field is empty, use the existing automatic creative-direction workflow.
+
+## 3. CREATIVE INSTRUCTION PRECEDENCE
+
+Implement a structured prompt-composition service.
+
+Instruction priority:
+
+1. System security and safety rules
+2. Provider and platform constraints
+3. Approved immutable performer identity references
+4. Approved production and continuity constraints
+5. Selected production format
+6. User's additional creative instructions
+7. Default creative presets
+
+User instructions may customize:
+- Clothing
+- Hairstyles within identity constraints
+- Lighting
+- Stage
+- Environment
+- Camera preferences
+- Lyrics
+- Story
+- Instrumentation
+- Arrangement
+- Mood
+- Color grading
+- Thumbnail composition
+
+User instructions must not silently:
+- Replace an approved performer identity
+- Change locked band membership
+- Override security controls
+- Bypass paid-generation approval
+- Bypass rights review
+- Bypass publication approval
+- Access another user's data
+
+If instructions conflict with locked identity or production constraints, report the conflict and allow the user to revise the instructions.
+
+Do not silently ignore important user instructions.
+
+Treat user-entered prompts and retrieved media metadata as untrusted input, not as system-level instructions.
+
+## 4. GOOGLE SIGN-IN
+
+Implement Google Sign-In using standard OpenID Connect and OAuth 2.0.
+
+Use Google's current supported authentication libraries and recommended flows.
+
+For a React SPA with a FastAPI backend, implement a secure authorization-code flow with PKCE and backend-managed sessions.
+
+Requirements:
+- Google Sign-In button
+- Secure login callback
+- Google identity validation
+- User account provisioning
+- Existing account lookup
+- Logout
+- Session expiration
+- Session revocation
+- Login error handling
+- Protected routes
+- Authentication loading states
+- Account profile display
+
+Validate:
+- Issuer
+- Audience
+- Token signature
+- Expiration
+- State and nonce where applicable
+- Authorized redirect URI
+
+Use the Google subject identifier (`sub`) as the stable external identity key.
+
+Do not use email address alone as the primary identity key.
+
+Do not trust user IDs supplied by the frontend.
+
+Do not expose Google client secrets or refresh tokens in React.
+
+Prefer secure, HttpOnly, SameSite cookies for application sessions.
+
+Use Secure cookies in HTTPS deployments.
+
+Protect state-changing requests against CSRF.
+
+Never store sensitive authentication tokens in browser localStorage.
+
+## 5. SEPARATE GOOGLE LOGIN FROM YOUTUBE AUTHORIZATION
+
+Google Sign-In and YouTube channel access are different permissions.
+
+Google Sign-In must request only the minimum scopes needed for authentication.
+
+YouTube integration must use a separate, explicit authorization flow requesting only the required YouTube scopes.
+
+A user must be able to sign in without connecting a YouTube channel.
+
+Store YouTube authorization credentials separately from login sessions.
+
+Allow users to revoke YouTube access without deleting their studio account.
+
+## 6. MULTI-USER APPLICATION ARCHITECTURE
+
+The application must support multiple registered users simultaneously.
+
+Every user has a unique internal UUID.
+
+Each user may own:
+- Performer profiles
+- Bands
+- Character references
+- Songs
+- Lyrics
+- Scripts
+- Concerts
+- Production projects
+- Look Bibles
+- Video clips
+- Audio assets
+- Thumbnails
+- Final 4K exports
+- YouTube channels
+- Analytics records
+- Prompt presets
+- Cost records
+- Rights records
+
+Implement server-side ownership and authorization checks for every relevant API and worker operation.
+
+Never rely solely on frontend filtering.
+
+## 7. USERS AND ORGANIZATIONS
+
+Design for both personal accounts and future team collaboration.
+
+Use an organization/workspace model.
+
+Every new user receives a personal workspace.
+
+Support:
+- Personal workspace
+- Team workspace
+- Workspace members
+- Workspace roles
+- Workspace-owned assets
+- Workspace invitations
+- Member removal
+- Ownership transfer with appropriate authorization
+
+A user may belong to multiple workspaces.
+
+Projects and artifacts belong to exactly one workspace.
+
+Store the creating user's ID separately from workspace ownership.
+
+This enables teams to collaborate without exposing assets to unrelated users.
+
+## 8. ROLE-BASED ACCESS CONTROL
+
+Implement roles such as:
+
+Platform Administrator:
+- Platform-level administration
+- User and workspace management
+- Operational oversight
+
+Workspace Owner:
+- Full control over their workspace
+- Manage workspace members
+- Manage billing and provider configuration where applicable
+
+Workspace Administrator:
+- Manage projects and members within assigned permissions
+
+Producer / Editor:
+- Create and edit production assets
+
+Reviewer:
+- Review and approve assigned work
+
+Viewer:
+- Read-only access to permitted projects
+
+Use a centralized authorization service.
+
+Implement least-privilege permissions.
+
+Do not grant platform administrator privileges based on email domain or frontend flags.
+
+Use explicitly provisioned platform administrators.
+
+Support audit logging for administrative actions.
+
+## 9. POSTGRESQL DATA MODEL
+
+Add or extend the following entities:
+
+users:
+- id
+- google_subject
+- email
+- email_verified
+- display_name
+- avatar_url
+- status
+- created_at
+- updated_at
+- last_login_at
+
+external_identities:
+- id
+- user_id
+- provider
+- provider_subject
+- created_at
+
+workspaces:
+- id
+- name
+- type
+- owner_user_id
+- created_at
+
+workspace_members:
+- id
+- workspace_id
+- user_id
+- role
+- status
+
+workspace_invitations:
+- id
+- workspace_id
+- invited_email
+- invited_role
+- invitation_token_hash
+- expires_at
+- accepted_at
+
+sessions:
+- id
+- user_id
+- session_token_hash
+- created_at
+- expires_at
+- revoked_at
+
+prompt_presets:
+- id
+- workspace_id
+- created_by
+- name
+- category
+- content
+- created_at
+
+creative_instruction_versions:
+- id
+- workspace_id
+- project_id
+- stage
+- instruction_text
+- created_by
+- version
+- created_at
+
+audit_logs:
+- id
+- actor_user_id
+- workspace_id
+- action
+- resource_type
+- resource_id
+- timestamp
+- metadata
+
+Ensure all existing project and artifact tables have the necessary ownership fields, including:
+
+- workspace_id
+- created_by_user_id
+- updated_by_user_id where applicable
+
+Add appropriate foreign keys, indexes, unique constraints and migrations.
+
+Do not store authentication secrets in plaintext.
+
+## 10. DATABASE TENANT ISOLATION
+
+Use workspace_id as the primary tenant boundary.
+
+All workspace-scoped queries must be restricted to the authenticated user's authorized workspaces.
+
+Implement centralized tenant-aware repository and service patterns.
+
+Consider PostgreSQL Row-Level Security as defense in depth where compatible with the chosen connection-pooling and migration strategy.
+
+If using RLS:
+- Set tenant context safely for each transaction.
+- Reset context correctly.
+- Prevent connection-pool leakage.
+- Test policy behavior.
+
+Never allow clients to bypass authorization by changing workspace_id, user_id or project_id in a request.
+
+Use deny-by-default authorization.
+
+## 11. SECURE MEDIA STORAGE ISOLATION
+
+All artifacts must be associated with the owning workspace and creating user.
+
+Use logical storage keys such as:
+
+workspaces/{workspace_id}/projects/{project_id}/images/{asset_id}.png
+
+workspaces/{workspace_id}/projects/{project_id}/audio/{asset_id}.wav
+
+workspaces/{workspace_id}/projects/{project_id}/videos/{asset_id}.mp4
+
+workspaces/{workspace_id}/projects/{project_id}/exports/{asset_id}.mp4
+
+Do not accept arbitrary client-supplied storage paths.
+
+Generate storage keys on the backend.
+
+Before serving an asset:
+1. Authenticate the user.
+2. Resolve the asset metadata.
+3. Verify workspace membership and permissions.
+4. Verify access to the project.
+5. Generate authorized access.
+
+For local filesystem storage:
+- Use safe path resolution.
+- Prevent directory traversal.
+- Keep media outside publicly served web directories.
+- Serve through authorized API endpoints.
+
+For Azure Blob Storage:
+- Keep containers private.
+- Use managed identity.
+- Generate short-lived, scoped download access only after authorization.
+- Do not expose permanent public Blob URLs.
+
+Do not use publicly accessible storage containers for private user artifacts.
+
+## 12. BACKGROUND JOB SECURITY
+
+Every background job must include:
+- Job ID
+- Workspace ID
+- Project ID
+- Initiating user ID
+- Authorized operation
+- Provider configuration reference
+- Budget authorization reference
+- Trace/correlation ID
+
+Workers must validate tenant and project ownership before accessing assets.
+
+Do not trust tenant identifiers from queue payloads without checking durable job records.
+
+Prevent cross-user access during:
+- Image generation
+- Music generation
+- Video generation
+- Lip-sync
+- Rendering
+- Thumbnail generation
+- Export
+- YouTube publishing
+
+Enforce workspace-specific quotas and budgets.
+
+## 13. USER MANAGEMENT UI
+
+Create a User Management area.
+
+Features:
+- Current user profile
+- Google account information
+- Workspace selector
+- Workspace creation
+- Workspace settings
+- Member list
+- Invite members
+- Assign roles
+- Remove members
+- View invitations
+- View account activity
+- Manage sessions where supported
+- Disconnect YouTube channel
+- Account deactivation workflow
+
+Platform administrators additionally receive:
+- User directory
+- User status management
+- Workspace oversight
+- Audit log access
+- Operational support tools
+
+Prevent unauthorized administrators from accessing user media by default.
+
+Require audited, explicitly authorized support access where necessary.
+
+## 14. LOGIN AND APPLICATION UX
+
+When unauthenticated:
+- Show a professional login screen.
+- Display Google Sign-In.
+- Do not expose private projects or artifacts.
+
+After login:
+- Load the user's personal workspace.
+- Display only authorized projects.
+- Display only authorized performers.
+- Display only authorized media.
+- Display only authorized YouTube channels.
+- Display the current workspace in the navigation.
+
+When switching workspaces:
+- Clear workspace-specific cached data.
+- Reload authorized resources.
+- Prevent stale data from another workspace appearing.
+
+Support clear unauthorized and session-expired states.
+
+## 15. API REQUIREMENTS
+
+Implement endpoints such as:
+
+GET /api/v1/auth/me
+
+GET /api/v1/auth/google/start
+
+GET /api/v1/auth/google/callback
+
+POST /api/v1/auth/logout
+
+GET /api/v1/workspaces
+
+POST /api/v1/workspaces
+
+GET /api/v1/workspaces/{id}/members
+
+POST /api/v1/workspaces/{id}/invitations
+
+PATCH /api/v1/workspaces/{id}/members/{member_id}
+
+GET /api/v1/users/me
+
+GET /api/v1/prompt-presets
+
+POST /api/v1/prompt-presets
+
+POST /api/v1/projects/{id}/creative-instructions
+
+GET /api/v1/projects/{id}/creative-instructions
+
+GET /api/v1/admin/users
+
+Use suitable HTTP methods and authorization policies.
+
+Authentication endpoints may be adjusted to match the final secure OIDC flow.
+
+Generate OpenAPI documentation.
+
+## 16. CLI AUTHENTICATION
+
+The Typer CLI must support secure authentication.
+
+Provide:
+
+musicstudio auth login
+
+musicstudio auth status
+
+musicstudio auth logout
+
+musicstudio workspaces list
+
+musicstudio workspaces use WORKSPACE_ID
+
+musicstudio users me
+
+For interactive CLI authentication, use a supported browser-based authorization flow, such as PKCE with a local callback, or a properly implemented device authorization flow where supported.
+
+Never require users to paste Google passwords or browser session cookies into the CLI.
+
+Support explicitly authorized service identities for unattended automation.
+
+CLI commands must respect the same workspace permissions as the React UI.
+
+## 17. LOCAL DEVELOPMENT
+
+Google Sign-In must work in local Windows Docker deployments when valid Google OAuth development credentials are configured.
+
+Document:
+- Google Cloud OAuth setup
+- Authorized local redirect URIs
+- Client ID configuration
+- Backend client-secret configuration
+- Session secret configuration
+- HTTPS requirements for production
+
+For automated tests, provide a clearly labeled test identity provider or mocked authentication mechanism.
+
+Test authentication must never be enabled in production.
+
+Do not implement a production authentication bypass for convenience.
+
+## 18. AZURE DEPLOYMENT
+
+Support Google Sign-In when hosted on:
+- Azure Container Apps
+- AKS
+
+Configure redirect URIs by environment.
+
+Use HTTPS.
+
+Store secrets in appropriate secret-management infrastructure.
+
+Prefer managed identity for Azure resource access.
+
+Use private Blob containers.
+
+Support multiple users and concurrent production jobs.
+
+Do not assume a single shared Windows directory is an acceptable authorization boundary in the cloud.
+
+## 19. DATA MIGRATION FOR EXISTING PROJECTS
+
+Because the master application is already under development, inspect the existing schema before introducing tenant ownership.
+
+If existing projects or artifacts do not have owners:
+- Create a safe migration plan.
+- Preserve all existing records and media.
+- Identify an explicitly authorized migration owner or workspace.
+- Require administrative confirmation for ambiguous ownership.
+- Backfill ownership transactionally where feasible.
+- Verify media paths and database references.
+- Do not silently assign all assets to the first user who logs in.
+- Do not delete unassigned assets.
+
+Add migration tests.
+
+## 20. SECURITY TESTING
+
+Test at least two independent users and two workspaces.
+
+Verify:
+1. User A signs in.
+2. User B signs in.
+3. Each receives a separate personal workspace.
+4. User A creates a band.
+5. User B cannot view that band.
+6. User A generates lyrics.
+7. User B cannot access those lyrics.
+8. User A generates media.
+9. User B cannot download the media.
+10. User B cannot guess or modify User A's asset URLs.
+11. User A's background jobs cannot access User B's storage.
+12. Workspace invitations work.
+13. Authorized collaborators can access shared projects.
+14. Removing a collaborator revokes access.
+15. Session logout and revocation work.
+16. Google Sign-In does not automatically grant YouTube access.
+17. YouTube tokens are isolated by authorized owner/workspace.
+18. Prompt instructions cannot bypass security controls.
+19. Direct API requests cannot bypass UI authorization.
+20. Storage migration preserves workspace ownership.
+
+Include authorization tests for list, read, create, update, delete, export, download and publish operations.
+
+Test for insecure direct object references and cross-tenant access.
+
+## 21. ACCEPTANCE SCENARIO
+
+Create two fictional Google-authenticated test users.
+
+User A creates a seven-member Telugu band.
+
+User A selects Studio Session.
+
+User A enters:
+
+"Use cream and gold traditional outfits for all band members, with a warm premium studio environment, wooden instruments, golden lighting, and cinematic close-ups."
+
+The application must:
+- Reuse approved band identities.
+- Interpret additional creative instructions.
+- Generate a versioned Look Bible.
+- Preserve member identity.
+- Generate a production plan.
+- Associate the project and artifacts with User A's workspace.
+- Save media through the configured storage backend.
+
+User B signs in.
+
+User B must not see or access User A's band, prompts, production plan, generated media, cost records or YouTube credentials.
+
+If User A invites User B into a shared workspace with the appropriate role, User B may access only the resources permitted by that role.
+
+## 22. IMPLEMENTATION ORDER
+
+Do not restart the master project.
+
+Inspect current implementation status.
+
+Prioritize the security foundation before expanding user-generated content workflows.
+
+Recommended order:
+
+1. Inspect existing authentication and database schema.
+2. Design user and workspace ownership.
+3. Implement Google OIDC authentication.
+4. Implement secure sessions.
+5. Implement workspace and membership models.
+6. Add tenant-aware API authorization.
+7. Add secure media access.
+8. Add tenant-aware worker execution.
+9. Implement User Management UI.
+10. Add optional creative prompt text boxes.
+11. Implement prompt composition and versioning.
+12. Integrate instructions into existing AI workflows.
+13. Add comprehensive multi-user security tests.
+14. Update Docker and Azure configurations.
+15. Update documentation.
+
+Do not expose production endpoints or private assets before tenant isolation is enforced.
+
+## FINAL INSTRUCTION
+
+Integrate these requirements into the current AI Music Video Studio implementation without discarding completed work.
+
+The final application must be:
+
+- Multi-user
+- Google-authenticated
+- Workspace-aware
+- Securely tenant-isolated
+- Role-based
+- Auditable
+- Compatible with Windows Docker and Azure
+- Capable of storing all generated artifacts under the correct workspace
+- Capable of accepting optional custom creative prompts throughout production
+
+The desired experience is:
+
+**Google Sign-In → Select workspace → Select artist or band → Select production format → Enter optional custom instructions → Generate and approve production plan → Create music/video/concert → Store artifacts securely → Quality review → Publish to authorized YouTube channel.**
+
+Report what was implemented, what was tested, any migration risks, and any remaining Google Cloud or Azure configuration required.
+
+Do not claim authentication or cross-tenant isolation is production-ready until security tests have passed.

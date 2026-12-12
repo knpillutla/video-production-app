@@ -1,0 +1,293 @@
+name: musicstudio
+x-app-env: &app-env
+  MUSICSTUDIO_DATABASE_URL: postgresql+psycopg://musicstudio:${POSTGRES_PASSWORD:-local-development-db}@postgres:5432/musicstudio
+  MUSICSTUDIO_REDIS_URL: redis://redis:6379/0
+  MUSICSTUDIO_API_TOKEN: ${MUSICSTUDIO_API_TOKEN:-local-development-only}
+  MUSICSTUDIO_API_URL: http://api:8000
+  MUSICSTUDIO_MEDIA_ROOT: /media
+  MUSICSTUDIO_ENVIRONMENT: ${MUSICSTUDIO_ENVIRONMENT:-local}
+  MUSICSTUDIO_AUTH_MODE: ${MUSICSTUDIO_AUTH_MODE:-local}
+  MUSICSTUDIO_SESSION_SECRET: ${MUSICSTUDIO_SESSION_SECRET:-local-session-secret-change-before-network-use}
+  MUSICSTUDIO_PUBLIC_URL: ${MUSICSTUDIO_PUBLIC_URL:-http://localhost:3000}
+  MUSICSTUDIO_GOOGLE_CLIENT_ID: ${MUSICSTUDIO_GOOGLE_CLIENT_ID:-}
+  MUSICSTUDIO_GOOGLE_CLIENT_SECRET: ${MUSICSTUDIO_GOOGLE_CLIENT_SECRET:-}
+  MUSICSTUDIO_PROVIDER_CONFIG_FILE: /run/musicstudio/providers.json
+  MUSICSTUDIO_STORAGE_BACKEND: ${MUSICSTUDIO_STORAGE_BACKEND:-local}
+  MUSICSTUDIO_AZURE_ACCOUNT_URL: ${MUSICSTUDIO_AZURE_ACCOUNT_URL:-}
+  MUSICSTUDIO_AZURE_CONTAINER: ${MUSICSTUDIO_AZURE_CONTAINER:-musicstudio}
+  MUSICSTUDIO_AZURE_CONNECTION_STRING: ${MUSICSTUDIO_AZURE_CONNECTION_STRING:-}
+x-app: &app
+  environment: *app-env
+  volumes:
+    - type: bind
+      source: ${MUSICSTUDIO_MEDIA_PATH:-./media}
+      target: /media
+    - type: bind
+      source: ${MUSICSTUDIO_PROVIDER_CONFIG_PATH:-./providers.local.json}
+      target: /run/musicstudio/providers.json
+      read_only: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  init: true
+  security_opt: [no-new-privileges:true]
+x-worker: &worker
+  <<: *app
+  image: musicstudio-worker:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: worker
+  healthcheck:
+    test: [CMD-SHELL, 'celery -A musicstudio.tasks:celery inspect ping --destination "worker@$$HOSTNAME" --timeout 5 | grep -q pong']
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 30s
+  stop_grace_period: 150s
+  mem_limit: 512m
+  cpus: 1
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: musicstudio
+      POSTGRES_USER: musicstudio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-db}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U musicstudio -d musicstudio']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:7.4-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    image: musicstudio-api:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: api
+    environment: *app-env
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+  api:
+    <<: *app
+    image: musicstudio-api:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: api
+    ports: ['127.0.0.1:${MUSICSTUDIO_API_PORT:-8000}:8000']
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+  web:
+    image: musicstudio-web:local
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    environment:
+      API_UPSTREAM: api:8000
+    ports: ['127.0.0.1:${MUSICSTUDIO_WEB_PORT:-3000}:8080']
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+  generation-worker:
+    <<: *worker
+    command: [celery, -A, 'musicstudio.tasks:celery', worker, --hostname, 'worker@%h', --loglevel=INFO, --concurrency=2, -Q, generation]
+  render-worker:
+    <<: *worker
+    mem_limit: 6g
+    cpus: 4
+    stop_grace_period: 120s
+    command: [celery, -A, 'musicstudio.tasks:celery', worker, --hostname, 'worker@%h', --loglevel=INFO, --concurrency=2, -Q, render]
+  publishing-worker:
+    <<: *worker
+    mem_limit: 1g
+    command: [celery, -A, 'musicstudio.tasks:celery', worker, --hostname, 'worker@%h', --loglevel=INFO, --concurrency=2, -Q, publishing]
+  analytics-worker:
+    <<: *worker
+    command: [celery, -A, 'musicstudio.tasks:celery', worker, --hostname, 'worker@%h', --loglevel=INFO, --concurrency=1, -Q, analytics]
+  scheduler:
+    <<: *app
+    image: musicstudio-worker:local
+    command: [celery, -A, 'musicstudio.tasks:celery', beat, --loglevel=INFO, --schedule=/tmp/celerybeat-schedule, --pidfile=/tmp/celerybeat.pid]
+    healthcheck:
+      test: [CMD, python, -c, "import os; os.kill(int(open('/tmp/celerybeat.pid').read()),0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  postgres-test:
+    profiles: [test]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: musicstudio_test
+      POSTGRES_USER: musicstudio
+      POSTGRES_PASSWORD: test-only
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U musicstudio -d musicstudio_test']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  redis-test:
+    profiles: [test]
+    image: redis:7.4-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  test:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    environment:
+      MUSICSTUDIO_DATABASE_URL: postgresql+psycopg://musicstudio:test-only@postgres-test:5432/musicstudio_test
+      MUSICSTUDIO_REDIS_URL: redis://redis-test:6379/0
+      MUSICSTUDIO_MEDIA_ROOT: /tmp/test-media
+      MUSICSTUDIO_API_TOKEN: test-access-token
+      PYTEST_ADDOPTS: -o cache_dir=/tmp/musicstudio-pytest-cache
+    command: [sh, -c, 'alembic upgrade head && alembic check && pytest -q --junitxml=/tmp/results.xml']
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+      redis-test:
+        condition: service_healthy
+  web-test:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      target: build
+    command: [npm, test]
+  e2e:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: web/e2e.Dockerfile
+    environment:
+      BASE_URL: http://localhost:13000
+      PUBLIC_ORIGIN: http://localhost:13000
+      MUSICSTUDIO_API_TOKEN: e2e-only-no-live-provider-keys
+    volumes:
+      - ./test-results:/app/test-results
+      - ./web/e2e:/app/e2e:ro
+      - ./web/playwright.config.ts:/app/playwright.config.ts:ro
+    depends_on:
+      web-e2e:
+        condition: service_healthy
+      worker-e2e:
+        condition: service_started
+      scheduler-e2e:
+        condition: service_started
+  postgres-e2e:
+    profiles: [test]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: musicstudio
+      POSTGRES_PASSWORD: e2e-only
+      POSTGRES_DB: musicstudio_e2e
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U musicstudio -d musicstudio_e2e']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis-e2e:
+    profiles: [test]
+    image: redis:7.4-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  api-e2e:
+    profiles: [test]
+    image: musicstudio-api:local
+    environment: &e2e-env
+      MUSICSTUDIO_DATABASE_URL: postgresql+psycopg://musicstudio:e2e-only@postgres-e2e:5432/musicstudio_e2e
+      MUSICSTUDIO_REDIS_URL: redis://redis-e2e:6379/0
+      MUSICSTUDIO_MEDIA_ROOT: /media
+      MUSICSTUDIO_API_TOKEN: e2e-only-no-live-provider-keys
+      MUSICSTUDIO_PUBLIC_URL: http://localhost:13000
+      MUSICSTUDIO_PROVIDER_CONFIG_FILE: ''
+    command: [sh, -c, 'alembic upgrade head && exec uvicorn musicstudio.api:app --host 0.0.0.0 --port 8000 --no-access-log']
+    volumes: [e2e-media:/media]
+    ports: ['127.0.0.1:18001:8000']
+    depends_on:
+      postgres-e2e:
+        condition: service_healthy
+      redis-e2e:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready', timeout=4)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  worker-e2e:
+    profiles: [test]
+    image: musicstudio-worker:local
+    environment: *e2e-env
+    volumes: [e2e-media:/media]
+    command: [celery, -A, 'musicstudio.tasks:celery', worker, --loglevel=WARNING, --concurrency=2, -Q, 'generation,render,publishing,analytics']
+    depends_on:
+      api-e2e:
+        condition: service_healthy
+  scheduler-e2e:
+    profiles: [test]
+    image: musicstudio-worker:local
+    environment: *e2e-env
+    volumes: [e2e-media:/media]
+    command: [celery, -A, 'musicstudio.tasks:celery', beat, --loglevel=WARNING, --schedule=/tmp/celerybeat-schedule, --pidfile=/tmp/celerybeat.pid]
+    depends_on:
+      api-e2e:
+        condition: service_healthy
+  web-e2e:
+    profiles: [test]
+    image: musicstudio-web:local
+    environment:
+      API_UPSTREAM: api-e2e:8000
+    ports: ['127.0.0.1:13000:8080']
+    depends_on:
+      api-e2e:
+        condition: service_healthy
+
+volumes:
+  e2e-media:
+  postgres-data:
+  redis-data:
+
+
+
+
+
+
+
+
+
+

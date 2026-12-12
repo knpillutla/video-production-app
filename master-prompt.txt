@@ -1,0 +1,1782 @@
+# CODEX MASTER PROMPT — AI MUSIC VIDEO STUDIO
+## Production-Grade Cinematic 4K Music Videos, Studio Sessions, Concerts and YouTube Channel Platform
+
+### 1. Mission
+
+Act as a principal software architect, full-stack engineer, AI media engineer, music-production engineer, film post-production engineer, cloud architect, DevOps engineer, security engineer and QA engineer.
+
+Build **AI Music Video Studio**, a production-oriented platform for creating original multilingual songs, cinematic music videos, studio sessions, virtual concerts, editing genuine recorded concerts, and managing professional YouTube channels.
+
+Aim for premium production quality associated with professionally produced music television, studio performances and concert programming, while creating an original visual identity and respecting third-party intellectual property.
+
+The complete workflow is:
+
+**Create artist or band → Lock character identities → Select production format → Automatically design costumes and environment → Create or import music → Plan performance and cinematography → Generate or ingest footage → Edit and master → Quality review → Render 4K → Generate titles and thumbnails → Rights review → Approve and publish → Analyze YouTube performance.**
+
+Build one application, not separate music-video and concert products.
+
+Use one codebase with modular, independently scalable services and workers.
+
+The application must run on:
+- Windows using Docker Desktop
+- Azure Container Apps
+- Azure Kubernetes Service (AKS)
+- Generic Kubernetes environments
+
+The system must support both local-only operation and cloud-connected operation, subject to the availability of the selected AI providers.
+
+Do not create a decorative demo. Build real, tested, maintainable functionality incrementally.
+
+---
+
+### 2. Required Technology Stack
+
+**Frontend**
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- shadcn/ui
+- TanStack Query
+- Zustand
+- React Router
+- Accessible, responsive components
+
+**Backend**
+- Python
+- FastAPI
+- Pydantic
+- SQLAlchemy 2.x
+- Alembic
+- psycopg
+- Versioned REST APIs under `/api/v1/`
+
+**Database**
+- PostgreSQL 17
+- Dockerized PostgreSQL for local development
+- Managed PostgreSQL for cloud deployments
+- No SQLite primary database or fallback
+
+**CLI**
+- Python Typer
+- Installable `musicstudio` command
+- Same backend functionality as the UI
+
+**Background processing**
+- Redis
+- Celery or an equivalently reliable task system
+- Dedicated generation, rendering, publishing and analytics workers
+- Durable workflow state stored in PostgreSQL
+
+**Media processing**
+- FFmpeg and FFprobe
+- Pillow
+- OpenCV where appropriate
+- Audio analysis, transcription and alignment libraries
+- Pluggable media generation and quality-analysis providers
+
+**Storage**
+- Local filesystem on Windows
+- Azure Blob Storage in Azure
+- Optional S3-compatible storage
+- Provider-independent logical media keys
+
+**Infrastructure**
+- Docker Compose
+- Separate Docker images for UI, API and workers
+- Azure Container Apps
+- Azure Container Apps Jobs where suitable
+- Helm charts
+- AKS and generic Kubernetes
+- OpenTelemetry and structured logging
+
+Favor a modular monolith with independent workers over premature microservices.
+
+---
+
+### 3. Docker Container Architecture
+
+Create independently deployable containers:
+
+1. `musicstudio-web` — React frontend served by Nginx
+2. `musicstudio-api` — FastAPI backend
+3. `musicstudio-postgres` — PostgreSQL, local deployment only
+4. `musicstudio-redis` — Local Redis
+5. `musicstudio-generation-worker`
+6. `musicstudio-render-worker`
+7. `musicstudio-publishing-worker`
+8. Optional `musicstudio-analytics-worker`
+9. Optional local MinIO service for testing object-storage adapters
+10. Database migration service or job
+
+Use a multi-stage frontend Dockerfile:
+- Node.js build stage
+- Lightweight Nginx production stage
+
+The frontend must not share a container with FastAPI.
+
+Expose locally:
+- React UI: `http://localhost:3000`
+- FastAPI: `http://localhost:8000`
+- OpenAPI documentation: `http://localhost:8000/docs`
+
+Reverse-proxy `/api/` and supported real-time event endpoints from the web container to FastAPI.
+
+Use client-side routing fallback, caching, compression and health checks.
+
+In Azure Container Apps, deploy the UI and API as separate Container Apps.
+
+In AKS, deploy them as separate Deployments and Services.
+
+Use the same images across environments whenever practical.
+
+---
+
+### 4. High-Performance User Interface
+
+Build a professional production dashboard, not a basic form-based application.
+
+Navigation:
+
+1. Dashboard
+2. Artist & Band Library
+3. Character Reference Library
+4. New Production
+5. Production Projects
+6. Lyrics Studio
+7. Music Studio
+8. Song Library
+9. Studio Session Designer
+10. Concert Producer
+11. Virtual Stage Designer
+12. Cinematic Director
+13. Timeline Editor
+14. Audio Mixing & Mastering
+15. Video Quality Control
+16. Thumbnail Studio
+17. Title & Metadata Studio
+18. YouTube Channels
+19. Release Calendar
+20. Analytics
+21. Series & Episodes
+22. Media Asset Library
+23. Output Library
+24. Cost Dashboard
+25. Rights & Compliance
+26. Job Monitor
+27. Provider Settings
+28. Administration
+
+Performance requirements:
+- Lazy-loaded routes
+- Code splitting
+- Cached API requests
+- Virtualized large lists
+- Server-side pagination
+- Debounced search
+- Lightweight image previews
+- Proxy video playback
+- Nonblocking uploads
+- Background job status
+- WebSocket or Server-Sent Events updates
+- Responsive layout
+- Keyboard accessibility
+- Clear error states
+- Resumable uploads where feasible
+
+Define and measure frontend performance budgets.
+
+Do not load original 4K video files merely to display a media-library thumbnail.
+
+---
+
+### 5. One Unified Production System
+
+Support these production formats as first-class workflow types:
+
+- Cinematic Music Video
+- Hybrid Story + Performance Video
+- Performance-Only Music Video
+- Studio Session
+- Unplugged / Acoustic Session
+- Virtual Live Concert
+- Festival Concert
+- Arena Concert
+- Recorded Live Concert
+- Lyric Video
+- Visualizer
+- YouTube Shorts
+- Promotional Trailer
+
+Create an extensible production-format registry.
+
+Each format defines:
+- Required inputs
+- Supported performer types
+- Creative-direction rules
+- Stage and environment rules
+- Costume rules
+- Camera coverage rules
+- Audio requirements
+- Timeline structure
+- Render profiles
+- Quality gates
+- Cost model
+- Publishing deliverables
+
+The user must be able to select a production format from the UI.
+
+Do not create separate applications for different formats.
+
+---
+
+### 6. Artist, Solo Performer, Duo, Band and Ensemble Library
+
+Create a unified `PerformerProfile`.
+
+Supported performer types:
+- Solo
+- Duo
+- Band
+- Ensemble
+- Choir
+- Orchestra
+
+Fields:
+- Performer ID
+- Name
+- Performer type
+- Culture
+- Region
+- Languages
+- Genre preferences
+- Members
+- Vocal roles
+- Instruments
+- Brand identity
+- Visual references
+- Approved identity version
+- Default creative preferences
+- Status
+- Ownership and provenance
+
+Support Telugu, Tamil, Kannada, Malayalam, Hindi, English and extensible languages.
+
+Culture must remain independent of singing language.
+
+A solo performer must not require a band record.
+
+A band must support any practical number of members.
+
+Each member has a stable identity and role.
+
+Support guest artists and temporary collaborations without modifying permanent band membership.
+
+---
+
+### 7. Permanent Character Identity System
+
+Use official documented OpenAI image-generation capabilities for approved fictional character creation.
+
+Generate:
+- Master portrait
+- Front and profile references
+- Three-quarter references
+- Full-body references
+- Instrument and role references
+- Neutral expression references
+- Approved identity metadata
+
+Allow user-supplied reference images with appropriate permissions.
+
+Assign permanent member IDs.
+
+Approved identity references must be:
+- Immutable
+- Versioned
+- Reusable
+- Traceable
+- Protected from accidental overwrite
+
+Every production references a specific approved identity version.
+
+**Identity must remain stable while clothing, hairstyle, lighting and environment can change.**
+
+Track which references were used for every generated asset.
+
+Implement automated similarity and continuity checks where feasible.
+
+Flag uncertain identity matches for human review.
+
+Do not guarantee perfect identity consistency from generative models.
+
+---
+
+### 8. Automatic Production Look Bible
+
+When the user selects a performer and production format, automatically create a versioned **Production Look Bible**.
+
+Include:
+- Production concept
+- Member identity references
+- Costume selections for each member
+- Hairstyles and makeup
+- Stage or filming environment
+- Instruments
+- Performer positions
+- Lighting scheme
+- Color palette
+- Camera language
+- Lens and framing preferences
+- Background and LED visual direction
+- Continuity rules
+- Scene reference assets
+- Budget estimate
+- Approval status
+
+Provide three creative-control modes:
+1. Fully automatic
+2. AI proposals requiring approval
+3. Manual selection
+
+Fully automatic creative direction must not bypass cost, rights or publishing approvals.
+
+The Look Bible must be reusable and versioned independently from the master artist identity.
+
+---
+
+### 9. Series, Seasons and Episodes
+
+Add a professional content-series system.
+
+Support:
+- Series
+- Seasons
+- Episodes
+- Guest performers
+- Recurring stages
+- Recurring branding
+- Episode numbering
+- Episode-specific artwork
+- Intro/outro packages
+- Credits
+- Release schedules
+- Playlists
+
+Examples of original series concepts:
+- Telugu Melody Sessions
+- Acoustic Evenings
+- Festival Music Nights
+- Cinematic Love Stories
+- Folk Fusion Live
+
+Do not copy protected logos, branding or distinctive stage designs from existing productions.
+
+Allow the same band to appear in multiple series with different costumes and environments while preserving identity.
+
+---
+
+### 10. Multilingual Lyrics Studio
+
+Use OpenAI for original songwriting assistance.
+
+Support:
+- Telugu
+- Tamil
+- Kannada
+- Malayalam
+- Hindi
+- English
+- Extensible languages
+
+Inputs:
+- Theme
+- Story
+- Mood
+- Genre
+- Target duration
+- Vocal arrangement
+- Instruments
+- Tempo
+- Dialect
+- Intended audience
+
+Telugu presets:
+- Nostalgic film-style melody
+- Romance
+- Friendship
+- Sankranti
+- Ugadi
+- Folk
+- Mass dance
+- Wedding
+- Devotional
+- Family
+- Acoustic
+- Indie
+- Classical fusion
+- Contemporary cinematic
+
+Support pallavi, anupallavi and charanam where appropriate.
+
+Generate:
+- Original lyrics
+- Section labels
+- Chorus and hooks
+- Singer assignments
+- Instrumental markers
+- Music-production brief
+- Transliteration
+- Translation
+- Music-provider-ready format
+
+Support editing, approval, regeneration and version history.
+
+Broad composer or era references may inform non-imitative musical attributes, but must not trigger close copying of melodies, recordings, lyrics or voices.
+
+---
+
+### 11. Music Generation and Audio Import
+
+Create provider interfaces for music generation.
+
+Support an authorized Suno integration only if documented API access is actually available.
+
+Never invent endpoints or scrape unauthorized interfaces.
+
+Support:
+- Music generation requests
+- Provider job tracking
+- Multiple song variants
+- Preview
+- Approval
+- Authorized download
+- Stems when available
+- Licensing evidence
+- Cost tracking
+
+Always provide manual import of legally obtained audio.
+
+Separate visual performer identity from singing voice identity.
+
+Do not assume generated voices remain consistent across songs.
+
+---
+
+### 12. Professional Audio Production
+
+Implement an audio-production module supporting:
+- Approved stereo masters
+- Multitrack stems when available
+- Instrumental and vocal tracks
+- Speech and interludes
+- Crowd ambience
+- Applause
+- Crossfades
+- Loudness analysis
+- True-peak analysis
+- Clipping detection
+- Stereo balance
+- Vocal intelligibility checks
+- Audio/video sync
+- Master versioning
+
+Provide nondestructive processing where practical.
+
+Allow export of intermediate stems and masters.
+
+Preserve the approved original master.
+
+Do not automatically modify approved audio without the configured approval policy.
+
+Do not simulate real-concert provenance or claim AI-generated audience sounds are genuine recordings.
+
+---
+
+### 13. Music Analysis and Timeline Alignment
+
+Analyze approved audio for:
+- Duration
+- Tempo
+- Beat positions
+- Song structure
+- Vocal segments
+- Instrumental segments
+- Singer assignments where reliably identifiable
+- Lyrics alignment
+- Word or syllable timing where feasible
+- Emotional changes
+- Dynamic peaks
+
+Support Indian languages.
+
+Record confidence scores and uncertainty.
+
+Provide manual correction.
+
+Use alignment data for cinematography, subtitles and lip-sync.
+
+---
+
+### 14. Automatic Cinematic Director
+
+Create a format-aware automatic director.
+
+Inputs:
+- Performer
+- Production format
+- Song or setlist
+- Look Bible
+- Mood
+- Budget
+- Coverage level
+
+Coverage presets:
+- Quick: approximately 12 shots
+- Cinematic: approximately 30 shots
+- Extended: approximately 60 shots
+- Full: approximately 100 shots
+
+Adapt coverage to duration and available resources.
+
+Generate:
+- Shot list
+- Storyboard
+- Camera framing
+- Camera movement suggestions
+- Singer assignments
+- Instrument coverage
+- Scene durations
+- Transitions
+- Continuity references
+
+For cinematic narrative mode, follow the lyrics and emotional story.
+
+For performance mode, prioritize believable musician coverage.
+
+For hybrid mode, automatically alternate performance and narrative scenes.
+
+Manual overrides must remain available.
+
+---
+
+### 15. Concert Production
+
+Concerts must support multiple songs and long-form timelines.
+
+Implement:
+- Concert project
+- Setlist
+- Song ordering
+- Guest appearances
+- Introductions
+- Interludes
+- Instrumental solos
+- Applause
+- Audience sequences
+- Encore
+- Chapter markers
+- Concert credits
+- Multi-song audio continuity
+
+Support:
+- Premium studio sessions
+- Unplugged concerts
+- Theater concerts
+- Outdoor festival concerts
+- Arena concerts
+
+Create reusable virtual stage profiles.
+
+A stage profile includes:
+- Stage geometry
+- Performer positions
+- Instruments
+- Microphones
+- Lighting zones
+- LED backdrops
+- Audience zones
+- Camera zones
+- Approved stage references
+
+Preserve stage and character continuity across the concert.
+
+For virtual concerts, clearly identify generated content where appropriate.
+
+---
+
+### 16. Recorded Live Concert Workflow
+
+Treat real recorded concerts differently from generated virtual concerts.
+
+Support:
+- Multiple camera uploads
+- Original high-resolution footage
+- Audio recorder imports
+- Timecode metadata
+- Waveform synchronization
+- Manual sync correction
+- Camera-angle switching
+- Proxy generation
+- Multitrack audio editing
+- Venue and performer release records
+- Media provenance
+- Final concert export
+
+Do not claim that generated footage is real recorded concert footage.
+
+---
+
+### 17. Video and Lip-Sync Provider Integrations
+
+Implement documented, pluggable provider adapters.
+
+Potential categories:
+- OpenAI image generation
+- Authorized music generation
+- Image-to-video generation
+- Video transformation
+- Audio-driven lip-sync
+- Video enhancement and upscaling
+
+Verify provider documentation, pricing, licensing and account access.
+
+For lip-sync:
+- Identify the correct singer
+- Use the approved identity reference
+- Select the relevant vocal audio segment
+- Generate or animate the close-up
+- Check alignment
+- Flag questionable results
+- Preserve original master audio
+
+Support Telugu, Tamil, Hindi and English testing.
+
+Do not promise perfect singing lip-sync or perfect instrument motion.
+
+---
+
+### 18. Professional Timeline Editor
+
+Create a browser-based timeline editor using proxy media.
+
+Support:
+- Multiple video tracks
+- Multiple audio tracks
+- Shot trimming
+- Clip replacement
+- Transitions
+- Titles
+- Subtitles
+- Overlays
+- Scene markers
+- Song markers
+- Chapter markers
+- Color adjustments
+- Audio gain adjustments
+- Version comparison
+- Undo/redo where feasible
+- Timecoded comments
+- Review approvals
+
+Use background workers for high-resolution rendering.
+
+Do not process full 4K final media synchronously in the browser.
+
+Keep edits nondestructive where possible.
+
+---
+
+### 19. Cinematic 4K Finishing
+
+Support:
+- 1920 × 1080
+- 3840 × 2160 UHD
+- 24 fps
+- 25 fps
+- 30 fps
+- Optional higher frame rates where appropriate
+- 16:9 delivery
+- 9:16 Shorts delivery
+
+Use standards-compliant encoding and current YouTube recommendations.
+
+Provide:
+- Consistent frame rates
+- Color-space management
+- Shot matching
+- Skin-tone checks
+- Flicker detection
+- Stabilization where needed
+- Black-frame detection
+- Freeze-frame detection
+- Encoding validation
+- Audio synchronization
+- Optional high-quality upscaling
+
+Distinguish native 4K from upscaled 4K.
+
+Support optional HDR only when the entire capture, generation, grading and export pipeline is correctly managed.
+
+Do not assume every provider can generate native 4K clips.
+
+---
+
+### 20. Automated Quality Assurance
+
+Create a production quality-gate engine.
+
+Check:
+- Character identity drift
+- Costume continuity
+- Instrument continuity
+- Stage continuity
+- Facial distortions
+- Hand and finger artifacts
+- Mouth synchronization
+- Unnatural instrument motion
+- Repeated or distorted crowd visuals
+- Temporal flicker
+- Frame defects
+- Black frames
+- Missing audio
+- Audio clipping
+- Audio/video sync
+- Subtitle timing
+- Missing credits
+- Wrong aspect ratio
+- Wrong resolution
+- Corrupt exports
+- Missing media dependencies
+
+Generate a quality report with:
+- Severity
+- Timecode
+- Affected asset
+- Confidence
+- Suggested correction
+- Review status
+
+Support automated rejection of severe defects.
+
+Require a final human approval gate for public releases.
+
+---
+
+### 21. Professional Media Asset Management
+
+Create a searchable media asset library.
+
+Support:
+- Original reference images
+- Approved character references
+- Stage references
+- Generated images
+- Video clips
+- Audio masters
+- Stems
+- Proxy files
+- Thumbnails
+- Subtitles
+- Final exports
+- Rights documents
+- Production reports
+
+Each asset must have:
+- Stable ID
+- Logical storage key
+- Checksum
+- Type
+- Size
+- Creation timestamp
+- Creator or provider
+- Source project
+- Parent asset relationships
+- Version
+- Approval status
+- Rights/provenance metadata
+
+Prevent accidental deletion of assets referenced by approved projects.
+
+Implement retention policies for disposable intermediates.
+
+---
+
+### 22. Local Windows and Cloud Storage
+
+Create a `MediaStorage` abstraction.
+
+Implement:
+- LocalFilesystemStorage
+- AzureBlobStorage
+- Optional S3CompatibleStorage
+
+Configuration:
+
+`STORAGE_BACKEND=local|azure_blob|s3`
+
+Use logical keys such as:
+
+`projects/{project_id}/exports/final-4k.mp4`
+
+Do not store hardcoded Windows paths as canonical asset identifiers.
+
+**Local Windows mode**
+
+Use a configurable Windows host folder, such as:
+
+`D:\MusicStudio\output`
+
+Bind-mount it into the containers at:
+
+`/data/media`
+
+Persist all approved and final media across Docker restarts.
+
+Use atomic writes, path validation and checksum verification.
+
+**Azure mode**
+
+Use Azure Blob Storage with:
+- Private containers
+- Managed identity
+- Authorized streaming uploads
+- Short-lived download access
+- Checksums
+- Retry handling
+- Lifecycle policies
+- Durable storage verification
+
+Container-local scratch space may be used temporarily, but a render is not complete until final output is safely stored.
+
+Support optional hybrid mode: Windows execution with Azure Blob as the configured storage backend.
+
+---
+
+### 23. Storage Migration and Backup
+
+Implement:
+
+`musicstudio storage status`
+
+`musicstudio storage verify`
+
+`musicstudio storage migrate --from local --to azure_blob --dry-run`
+
+`musicstudio storage migrate --from local --to azure_blob --execute`
+
+Support:
+- Checksum verification
+- Resume
+- Conflict detection
+- Audit logs
+- Progress reporting
+- Dry-run
+- Safe rollback strategy
+
+Never delete original media during migration without explicit authorization.
+
+Add:
+- PostgreSQL backup procedures
+- Media backup policies
+- Restore testing
+- Disaster recovery runbooks
+- Retention settings
+- Recovery objectives configurable by deployment
+
+---
+
+### 24. YouTube Channel Integration
+
+Use official Google OAuth and documented YouTube APIs.
+
+Support multiple authorized YouTube channels.
+
+Implement:
+- Connect channel
+- Disconnect channel
+- Channel selection
+- Channel metadata
+- Private upload
+- Unlisted upload
+- Public publishing with approval
+- Scheduling where supported
+- Thumbnail upload
+- Title and description updates
+- Playlist assignment
+- Caption workflows where supported
+- Publication status
+- Analytics retrieval
+
+Secure OAuth tokens.
+
+Handle expired permissions and revoked credentials.
+
+Account for API quotas, upload restrictions and provider-specific requirements.
+
+Do not assume all YouTube features are accessible through the API.
+
+Never publish or modify live content without explicit approval.
+
+---
+
+### 25. YouTube Title Studio
+
+Generate five to ten original title candidates.
+
+Support Telugu, Tamil, Hindi, English and mixed-language titles.
+
+Styles:
+- Emotional curiosity
+- Nostalgia
+- Romance
+- Festival
+- Folk
+- High-energy performance
+- Concert experience
+- Artist-focused
+- Search-oriented
+- Story-driven
+
+Evaluate:
+- Accuracy
+- Curiosity
+- Clarity
+- Mobile readability
+- Audience relevance
+- Search relevance
+- Brand consistency
+
+Avoid misleading clickbait.
+
+Do not invent guaranteed CTR predictions.
+
+Use real analytics to evaluate outcomes after publication.
+
+---
+
+### 26. YouTube Thumbnail Studio
+
+Generate three to five thumbnail candidates.
+
+Support:
+- Artist close-ups
+- Romantic story scenes
+- Group performance
+- Concert stage
+- Emotional reactions
+- Festival atmosphere
+- Series branding
+
+Use approved identities.
+
+Provide:
+- Mobile preview
+- Desktop preview
+- Legibility checks
+- Safe margins
+- Contrast checks
+- Face visibility checks
+- Brand consistency
+- Version history
+
+Use deterministic typography rendering for accurate Telugu, Tamil, Hindi and English text.
+
+Do not rely on image generation alone to spell important thumbnail text.
+
+Avoid misleading imagery.
+
+---
+
+### 27. YouTube Publishing Package
+
+For every approved production, generate:
+
+- Final video
+- Thumbnail options
+- Title candidates
+- Description
+- Artist credits
+- Song credits
+- Production credits
+- Relevant disclosure review
+- Subtitle files
+- Chapters
+- Playlist recommendation
+- Tags where relevant
+- Shorts suggestions
+- Teaser clips
+- Rights report
+- Cost report
+- Quality report
+
+For concerts, also generate:
+- Full concert
+- Individual song exports
+- Concert chapters
+- Setlist
+- Highlight reel
+- Concert trailer
+- Individual-song thumbnails
+
+Require approval before publishing.
+
+---
+
+### 28. Release Calendar and Channel Operations
+
+Implement:
+- Draft releases
+- Review queue
+- Approved releases
+- Scheduled releases
+- Published releases
+- Release history
+- Multiple channels
+- Series and episode schedules
+- Promotional asset readiness
+- Publishing errors and retries
+
+Prevent release when required rights or quality approvals are missing.
+
+Support release checklists and audit history.
+
+---
+
+### 29. YouTube Analytics and Continuous Improvement
+
+Retrieve supported metrics through official APIs.
+
+Track:
+- Views
+- Impressions
+- CTR
+- Watch time
+- Average view duration
+- Retention where available
+- Subscribers gained
+- Traffic sources
+- Search terms where available
+- Geography
+- Playlist performance
+- Video performance over time
+
+Store historical analytics in PostgreSQL.
+
+Create dashboards by:
+- Channel
+- Artist
+- Band
+- Production format
+- Series
+- Episode
+- Genre
+- Language
+- Release period
+
+Compare performance responsibly.
+
+Do not claim causal conclusions from simple correlations.
+
+Support native YouTube experiments where available; otherwise use clearly labeled manual comparisons.
+
+Optimize for relevant clicks, watch time and audience satisfaction rather than CTR alone.
+
+---
+
+### 30. Rights, Licensing, Disclosure and Compliance
+
+Implement a rights-review workflow.
+
+Track:
+- Original lyrics provenance
+- Music generation source
+- Commercial license evidence
+- Sample licenses
+- Instrumental and vocal permissions
+- Reference-image permissions
+- Voice and likeness permissions
+- Venue permissions for real recordings
+- Performer releases
+- Third-party footage
+- AI disclosure review
+- Copyright claims
+- Distribution restrictions
+
+Statuses:
+- Needs Review
+- Rights Evidence Complete
+- Blocked for Commercial Export
+
+Do not guarantee:
+- Copyright ownership
+- Content ID clearance
+- Commercial rights
+- Monetization approval
+- Absence of third-party claims
+
+Review current YouTube synthetic-content and monetization policies before implementing disclosure or publishing rules.
+
+Avoid unauthorized impersonation of real performers.
+
+---
+
+### 31. Production Cost and Budget Management
+
+Estimate costs for:
+- Text generation
+- Character references
+- Music generation
+- Audio processing
+- Images
+- Video generation
+- Lip-sync
+- Upscaling
+- Rendering
+- Thumbnails
+- Shorts
+- Cloud compute
+- Storage
+- Data transfer
+- Retries
+
+Show:
+- Minimum estimate
+- Expected estimate
+- High estimate
+- Actual spend
+- Remaining budget
+- Provider breakdown
+
+Use documented or administrator-configured prices with verification dates.
+
+Do not invent current prices.
+
+Require approval before paid operations.
+
+Use idempotency and checkpointing to avoid duplicate provider charges.
+
+Add project, user and organization spending limits.
+
+---
+
+### 32. Collaboration and Review
+
+Support roles such as:
+- Administrator
+- Producer
+- Creative Director
+- Music Director
+- Lyricist
+- Audio Engineer
+- Video Editor
+- Rights Reviewer
+- YouTube Publisher
+- Viewer
+
+Implement:
+- Role-based access control
+- Project permissions
+- Review assignments
+- Timecoded comments
+- Version comparisons
+- Approval history
+- Audit logs
+- Final sign-off
+- Conflict handling for concurrent edits
+
+For single-user local deployments, keep setup simple while retaining the same domain model.
+
+---
+
+### 33. Background Workflow Engine
+
+Use persistent workflows with approval gates.
+
+Example:
+
+CREATE_PROJECT
+→ SELECT_PERFORMER
+→ LOCK_IDENTITY_VERSION
+→ SELECT_FORMAT
+→ GENERATE_LOOK_BIBLE
+→ APPROVE_LOOK
+→ GENERATE_OR_IMPORT_MUSIC
+→ APPROVE_AUDIO
+→ ESTIMATE_BUDGET
+→ APPROVE_COST
+→ ANALYZE_AUDIO
+→ GENERATE_STORYBOARD
+→ APPROVE_PLAN
+→ GENERATE_OR_INGEST_MEDIA
+→ BUILD_TIMELINE
+→ RENDER_PREVIEW
+→ QUALITY_REVIEW
+→ FINAL_RENDER
+→ RIGHTS_REVIEW
+→ YOUTUBE_PACKAGE
+→ APPROVE_PUBLICATION
+→ UPLOAD
+→ COLLECT_ANALYTICS
+
+Support:
+- Durable checkpoints
+- Retries
+- Exponential backoff
+- Timeouts
+- Cancellation
+- Resume
+- Dead-letter handling
+- Idempotency
+- Cost accounting
+- Partial regeneration
+- Approval pauses
+- Progress updates
+
+Do not run expensive jobs inside HTTP request handlers.
+
+---
+
+### 34. Long-Form Concert Rendering
+
+Support concert durations beyond a single song.
+
+Render:
+- Individual songs
+- Interludes
+- Audience segments
+- Intro/outro
+- Chapters
+
+Persist completed segments.
+
+Allow one failed segment to be regenerated without restarting the entire concert.
+
+Verify:
+- Segment continuity
+- Audio continuity
+- Correct order
+- Final duration
+- Chapter alignment
+- Final checksum
+- Export integrity
+
+Track temporary storage requirements and rendering costs.
+
+---
+
+### 35. Security and Reliability
+
+Implement:
+- Authentication
+- Authorization
+- Project isolation
+- Secure OAuth storage
+- Secret management
+- Signed downloads
+- Upload validation
+- Rate limiting
+- Secure callbacks
+- TLS
+- Non-root containers
+- Least-privilege identities
+- Audit logging
+- Structured logs
+- OpenTelemetry
+- Health and readiness checks
+- Queue monitoring
+- Worker resource limits
+- Graceful shutdown
+- Recovery from worker failures
+
+Never embed secrets in React bundles or commit credentials.
+
+Use environment-specific configuration.
+
+---
+
+### 36. PostgreSQL Data Model
+
+Use PostgreSQL 17 with Alembic migrations.
+
+Suggested entities:
+
+- users
+- organizations
+- roles
+- performers
+- performer_members
+- performer_versions
+- character_references
+- stage_profiles
+- production_formats
+- productions
+- production_look_bibles
+- member_looks
+- continuity_rules
+- continuity_reports
+- series
+- seasons
+- episodes
+- lyrics_versions
+- songs
+- song_versions
+- audio_assets
+- concert_projects
+- concert_setlists
+- concert_segments
+- shot_plans
+- shots
+- video_clips
+- timeline_versions
+- media_assets
+- asset_relationships
+- production_jobs
+- job_checkpoints
+- provider_usage
+- cost_records
+- rights_records
+- approval_records
+- quality_reports
+- exports
+- youtube_channels
+- youtube_credentials
+- title_versions
+- thumbnail_versions
+- publication_jobs
+- analytics_snapshots
+- release_calendar
+- audit_logs
+
+Use UUIDs, indexes, foreign keys, constraints and appropriate transactions.
+
+Do not store large media binaries in PostgreSQL.
+
+---
+
+### 37. CLI
+
+Implement an installable Typer CLI.
+
+Examples:
+
+`musicstudio doctor`
+
+`musicstudio performers create --type solo --name "Telugu Melody Star" --language te`
+
+`musicstudio performers create --type band --name "Telugu Melodies" --language te --members 7`
+
+`musicstudio performers references approve PERFORMER_ID`
+
+`musicstudio productions formats list`
+
+`musicstudio productions create --performer PERFORMER_ID --format studio_session`
+
+`musicstudio productions look generate PROJECT_ID`
+
+`musicstudio productions look approve PROJECT_ID`
+
+`musicstudio lyrics generate --performer PERFORMER_ID --genre romantic`
+
+`musicstudio songs generate --lyrics LYRICS_ID`
+
+`musicstudio concerts create --performer PERFORMER_ID --type virtual_live_concert`
+
+`musicstudio concerts setlist add CONCERT_ID --song SONG_ID`
+
+`musicstudio concerts render CONCERT_ID --resolution 4k`
+
+`musicstudio videos quality-check PROJECT_ID`
+
+`musicstudio videos master PROJECT_ID --resolution 4k`
+
+`musicstudio youtube titles generate PROJECT_ID`
+
+`musicstudio youtube thumbnails generate PROJECT_ID`
+
+`musicstudio youtube package PROJECT_ID`
+
+`musicstudio youtube upload PROJECT_ID --channel CHANNEL_ID --privacy private`
+
+`musicstudio youtube analytics CHANNEL_ID`
+
+`musicstudio storage verify`
+
+`musicstudio jobs watch JOB_ID`
+
+`musicstudio rights check PROJECT_ID`
+
+All CLI commands must use the same backend services as the React UI.
+
+Support JSON output and meaningful exit codes.
+
+---
+
+### 38. Local Windows Deployment
+
+Provide:
+- `docker-compose.yml`
+- `.env.example`
+- `.env.local.example`
+- Dockerfiles
+- `run-local.ps1`
+- `run-local.bat`
+- `run-local.sh`
+- Database migrations
+- Persistent PostgreSQL volume
+- Configurable Windows media bind mount
+
+Default startup:
+
+`docker compose up -d --build`
+
+Validate:
+- Docker availability
+- Required ports
+- Environment configuration
+- Output directory
+- Database health
+- API health
+- UI availability
+- Worker readiness
+
+Provide clear error messages.
+
+Do not require Azure credentials for local-only operation.
+
+---
+
+### 39. Azure Container Apps Deployment
+
+Provide deployment configurations for:
+- React UI Container App
+- FastAPI Container App
+- Background workers
+- Suitable Container Apps Jobs
+- Azure Container Registry
+- Azure Blob Storage
+- Managed PostgreSQL
+- Supported Redis/queue infrastructure
+- Managed identity
+- Key Vault
+- Monitoring
+
+Use private storage and least-privilege permissions.
+
+Do not depend on ephemeral container storage for final media.
+
+Document resource and cost considerations for CPU-intensive and GPU-dependent jobs.
+
+Where a required workload is unsuitable for a particular Container Apps configuration, provide a supported alternative rather than claiming universal compatibility.
+
+---
+
+### 40. AKS and Kubernetes Deployment
+
+Provide Helm charts supporting:
+- AKS
+- Generic Kubernetes
+- Adaptable EKS/GKE deployments
+
+Include:
+- Web Deployment
+- API Deployment
+- Worker Deployments
+- Rendering Jobs
+- Services
+- Ingress
+- ConfigMaps
+- Secret references
+- Service accounts
+- Health probes
+- Resource requests and limits
+- Autoscaling
+- Migration Jobs
+- Network policies
+
+For AKS, support:
+- Azure Blob Storage
+- Azure Database for PostgreSQL
+- Azure Container Registry
+- Azure Key Vault
+- Microsoft Entra Workload ID
+- Azure Monitor
+
+Do not hardcode Azure services into domain logic.
+
+---
+
+### 41. Testing and Acceptance
+
+Implement unit, integration, API, CLI, frontend, worker, storage, security and end-to-end tests.
+
+Use clearly labeled mock providers for automated tests without paid credentials.
+
+**Scenario A: Same Band, Three Formats**
+
+Create a fictional seven-member Telugu band.
+
+Approve all member identities.
+
+Create:
+1. Studio Session
+2. Unplugged Concert
+3. Festival Concert
+
+Verify that:
+- Identity versions remain the same
+- Costumes differ appropriately
+- Stages differ appropriately
+- Instruments and member roles remain consistent
+- Look Bibles are versioned
+- Continuity violations are detected
+
+**Scenario B: Cinematic Telugu Music Video**
+
+Create:
+- Original Telugu romantic lyrics
+- Approved music master
+- Hybrid story/performance video
+- Cinematic shot plan
+- Singer lip-sync
+- 4K export
+- Quality report
+- Five titles
+- Three thumbnails
+- YouTube publishing package
+
+**Scenario C: Virtual Concert**
+
+Create a multi-song Telugu concert with:
+- Reusable stage
+- Setlist
+- Lighting changes
+- Multi-camera coverage
+- Interludes
+- Chapters
+- 4K final export
+
+Test resumable segment rendering.
+
+**Scenario D: Recorded Concert**
+
+Import footage from three cameras and a separate audio master.
+
+Synchronize sources.
+
+Create proxies.
+
+Edit the performance.
+
+Export the finished concert.
+
+**Scenario E: Windows Persistence**
+
+Start Docker Compose on Windows.
+
+Create a performer through CLI.
+
+Verify the performer appears in React.
+
+Store media in the configured Windows folder.
+
+Restart containers.
+
+Verify PostgreSQL and media persistence.
+
+**Scenario F: Azure Storage**
+
+Test authorized Azure Blob upload and download.
+
+Verify checksums.
+
+Test migration from local storage.
+
+Do not claim Azure integration passed without access to actual Azure resources.
+
+**Scenario G: YouTube**
+
+Connect an authorized channel.
+
+Generate metadata and thumbnails.
+
+Require approval.
+
+Upload privately.
+
+Retrieve actual publication status.
+
+Display supported analytics when available.
+
+Do not claim successful YouTube integration without authorized API access.
+
+---
+
+### 42. Implementation Roadmap
+
+**Phase 1 — Foundation**
+- Repository inspection
+- Monorepo structure
+- React UI container
+- FastAPI container
+- PostgreSQL Docker container
+- Alembic
+- Typer CLI
+- Redis
+- Workers
+- Local storage
+- Azure storage interface
+- Health checks
+- Tests
+
+**Phase 2 — Identity and Production Formats**
+- Performer library
+- Member identities
+- Reference approval
+- Production-format registry
+- Look Bible
+- Continuity engine
+
+**Phase 3 — Lyrics and Music**
+- Multilingual lyrics
+- Song library
+- Provider adapters
+- Audio analysis
+
+**Phase 4 — Production Direction**
+- Storyboards
+- Stage designer
+- Cinematic director
+- Concert setlists
+- Multi-camera planning
+
+**Phase 5 — Media Generation and Editing**
+- Images
+- Video
+- Lip-sync
+- Recorded-footage ingest
+- Timeline editor
+- Proxy workflows
+
+**Phase 6 — Finishing and QC**
+- Audio mastering
+- FFmpeg rendering
+- 4K exports
+- Continuity validation
+- Quality reports
+
+**Phase 7 — YouTube**
+- Channel OAuth
+- Titles
+- Thumbnails
+- Shorts
+- Release calendar
+- Publishing
+- Analytics
+
+**Phase 8 — Production Operations**
+- Collaboration
+- Rights
+- Cost controls
+- Backups
+- Disaster recovery
+- Monitoring
+
+**Phase 9 — Cloud Deployment**
+- Azure Container Apps
+- AKS
+- Helm
+- Security hardening
+- Scaling
+- End-to-end verification
+
+---
+
+### 43. Mandatory Engineering Principles
+
+1. Build one unified application with modular production workflows.
+2. Keep UI, API and workers in separate containers.
+3. Use PostgreSQL as the primary database.
+4. Keep approved performer identities immutable and versioned.
+5. Allow clothing and environments to change without replacing identities.
+6. Use storage adapters for every media asset.
+7. Support local Windows and Azure deployments from one codebase.
+8. Do not invent AI provider APIs, prices or capabilities.
+9. Do not silently incur paid provider charges.
+10. Do not publish without approval.
+11. Preserve media provenance and commercial-rights evidence.
+12. Do not guarantee perfect AI character consistency.
+13. Do not guarantee perfect lip-sync or instrument realism.
+14. Do not guarantee YouTube monetization.
+15. Make long-running jobs recoverable and resumable.
+16. Use automated quality checks and final human review.
+17. Keep local operation possible without Azure credentials.
+18. Measure UI and backend performance.
+19. Never claim tests passed unless executed.
+20. Document limitations and outstanding integration requirements.
+
+---
+
+### 44. Final Execution Instructions for Codex
+
+This specification supersedes all earlier prompts and addenda.
+
+First inspect the existing repository.
+
+Identify existing working code, reusable components, database models and infrastructure.
+
+Do not overwrite existing user data or approved assets.
+
+Produce a concise unified architecture and phased implementation plan.
+
+Then implement **Phase 1 completely** before proceeding to paid AI integrations.
+
+Phase 1 must deliver:
+- Working React + TypeScript + Vite UI in its own Docker container
+- Working FastAPI backend in its own Docker container
+- PostgreSQL 17 in Docker with persistent volume
+- Alembic migrations
+- Installable Typer CLI
+- Redis and background worker foundation
+- Local Windows media storage
+- Azure Blob storage adapter interface
+- Shared API/domain architecture
+- Docker Compose startup
+- Health checks
+- Automated tests
+- Setup documentation
+
+Verify:
+1. Docker Compose starts.
+2. UI is accessible.
+3. API is accessible.
+4. PostgreSQL is healthy.
+5. Migrations run.
+6. CLI creates a solo performer.
+7. The performer appears in React.
+8. A test asset persists in the Windows output folder.
+9. Data survives container restart.
+10. Automated tests execute and results are reported.
+
+Do not claim checks succeeded if the environment prevented execution.
+
+After Phase 1, proceed through subsequent phases in dependency order.
+
+Before each phase:
+- Identify dependencies.
+- Identify external credentials needed.
+- Identify potential provider costs.
+- Define acceptance tests.
+
+After each phase:
+- Run available tests.
+- Report what works.
+- Report what remains mocked.
+- Report outstanding issues.
+- Update documentation.
+
+The final system must provide a professional end-to-end production environment for original multilingual songs, cinematic 4K music videos, reusable performers, premium studio sessions, virtual concerts, recorded-concert editing, YouTube packaging, channel management and analytics.
+
+The core experience must remain simple:
+
+**Select artist or band → Select production format → Automatically design the production → Review and approve → Produce → Quality check → Render → Package for YouTube → Publish with approval → Analyze results.**

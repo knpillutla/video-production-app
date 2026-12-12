@@ -1,0 +1,16 @@
+.env
+.env.local
+media/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.venv/
+test-results/
+playwright-report/
+
+.ruff_cache/
+*.tsbuildinfo
+
+providers.local.json
