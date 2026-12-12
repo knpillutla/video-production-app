@@ -2971,7 +2971,18 @@ def song_video_job(identifier, attempt):
                         _cached_tl = (row.checkpoint or {}).get("concert_instrument_timeline") or (
                             (_p_plan.checkpoint or {}).get("concert_instrument_timeline") if _p_plan else None
                         )
-                        if isinstance(_cached_tl, list) and len(_cached_tl) == len(_p_prompts):
+                        _has_audio_l3_tl = isinstance(_cached_tl, list) and len(_cached_tl) >= 2 and any(
+                            isinstance(x, dict) and (x.get("camera_type") or x.get("image_prompt"))
+                            for x in _cached_tl
+                        )
+                        if _has_audio_l3_tl:
+                            # ALWAYS honor Audio-Directed Layer 3's exact camera plan (including crowd, interior_stage,
+                            # vocal_closeup with native-script sung_lyrics & vocal_delivery) — NEVER overwrite it with legacy fallback!
+                            _concert_inst_timeline = _cached_tl
+                            _l3_img_ps = [str(x.get("image_prompt") or "").strip() for x in _cached_tl if isinstance(x, dict)]
+                            if any(_l3_img_ps) and len(_l3_img_ps) == len(_cached_tl):
+                                _p_prompts = [p or (_p_prompts[min(i, len(_p_prompts) - 1)] if _p_prompts else "") for i, p in enumerate(_l3_img_ps)]
+                        elif isinstance(_cached_tl, list) and len(_cached_tl) == len(_p_prompts):
                             _concert_inst_timeline = _cached_tl
                         else:
                             try:
@@ -3194,7 +3205,7 @@ def song_video_job(identifier, attempt):
                                     elif _r_kind == "concert_collage":
                                         if _concert_solo_member:
                                             _ref_labels.append(
-                                                f"Ref {_r_idx}={_r_name} (LIVE MULTI-CAM STAGE POSITION, OUTFIT & VENUE LOCK — keep ALL band members and instruments at their EXACT SAME stage positions, outfits, and venue from Ref {_r_idx}! Move ONLY the broadcast camera to zoom in tightly (85mm f/1.4 chest-up / waist-up close-up) onto {_concert_solo_member} right at their exact spot on stage, with the OTHER band members softly blurred in shallow bokeh behind/beside them. STRICT ZERO-CLONING RULE: Depict ONLY ONE SINGLE instance of {_concert_solo_member} in the entire photograph — NEVER leave a second duplicate copy of {_concert_solo_member} standing in the background behind themselves! Strictly NO collage borders or frames!)"
+                                                f"Ref {_r_idx}={_r_name} (LIVE MULTI-CAM STAGE POSITION, OUTFIT, EYEWEAR & VENUE LOCK — keep ALL band members, eyewear/glasses state, and instruments at their EXACT SAME stage positions, outfits, and venue from Ref {_r_idx}! Move ONLY the broadcast camera to zoom in tightly (85mm f/1.4 chest-up / waist-up close-up) onto {_concert_solo_member} right at their exact spot on stage, with the OTHER band members softly blurred in shallow bokeh behind/beside them. STRICT ZERO-CLONING RULE: Depict ONLY ONE SINGLE instance of {_concert_solo_member} AND ONLY ONE instance of their instrument/stand in the entire photograph — NEVER leave a second duplicate copy of {_concert_solo_member} or an empty duplicate keyboard/drum stand in the background behind themselves! Keep exact glasses/no-glasses state identical to Ref {_r_idx}. Strictly NO collage borders or frames!)"
                                             )
                                         else:
                                             _ref_labels.append(

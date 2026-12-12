@@ -244,7 +244,7 @@ function YouTubePackageCard({ pkg }: { pkg: Record<string, unknown> }) {
                 variant={v.kind === "extended_broadcast" ? "default" : "outline"}
                 onClick={() =>
                   downloadFile(
-                    `${v.download_url}?download=true`,
+                    `${v.download_url}${v.download_url.includes("?") ? "&" : "?"}download=true`,
                     `${v.kind}-${v.asset_id.slice(0, 8)}.mp4`,
                   ).catch(() => { })
                 }
@@ -718,7 +718,7 @@ function ArtifactPreview({
             variant="outline"
             onClick={() =>
               downloadFile(
-                artifact.media_url + "?download=true",
+                `${artifact.media_url}${(artifact.media_url || "").includes("?") ? "&" : "?"}download=true`,
                 artifact.filename ||
                 `${artifact.id}.${artifact.kind === "image" ? "png" : artifact.kind === "audio" ? "audio" : artifact.kind === "video" ? "mp4" : "bin"}`,
               ).catch(setError)
@@ -1581,9 +1581,9 @@ function ImageLightboxModal({
                 variant="outline"
                 onClick={() =>
                   downloadFile(
-                    artifact.media_url + "?download=true",
+                    `${artifact.media_url}${(artifact.media_url || "").includes("?") ? "&" : "?"}download=true`,
                     artifact.filename || `${artifact.id}.${artifact.kind === "video" ? "mp4" : "png"}`,
-                  )
+                  ).catch(() => { })
                 }
               >
                 Download

@@ -4866,7 +4866,7 @@ def generate_concert_stage_hero(
     _wardrobe_synthesis = " | ".join(_wardrobe_context_parts)
 
     prompt = (
-        f"SINGLE CLEAN FULL-BLEED 16:9 WIDE LIVE CONCERT STAGE HERO PHOTOGRAPH of the {age_cult} band '{band_name}' performing together on stage. "
+        f"SINGLE CLEAN FULL-BLEED 16:9 WIDE LIVE CONCERT STAGE HERO PHOTOGRAPH of the {age_cult} live music band performing together on stage. "
         f"BAND MEMBERS (EXACT COUNT: {len(member_uris)} musicians — depict ONLY ONE instance of each person, standing naturally on the stage floor with both feet planted or seated naturally at drums/keyboard, NO jumping): "
         f"{'; '.join(ref_lines)}. "
         f"MANDATORY COSTUME CHANGE RULE (CULTURE + SONG + LYRICS + BEATS + ENVIRONMENT): "

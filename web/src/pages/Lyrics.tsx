@@ -51,16 +51,52 @@ const empty = (): Content => ({
 });
 const usd = (n: number) => `$${(n / 1000000).toFixed(6)}`;
 export async function downloadFile(path: string, name: string) {
-  const r = await fetch("/api/v1" + path, {
-    headers: { "X-Workspace-ID": useStudio.getState().workspace },
+  const workspace = useStudio.getState().workspace;
+  // Normalize accidental double-'?' query strings (e.g. "...?v=abc?download=true")
+  const firstQ = path.indexOf("?");
+  const normalizedPath =
+    firstQ >= 0
+      ? path.slice(0, firstQ + 1) + path.slice(firstQ + 1).replace(/\?/g, "&")
+      : path;
+  const fullPath = normalizedPath.startsWith("/api/v1")
+    ? normalizedPath
+    : "/api/v1" + normalizedPath;
+
+  // For workflow asset endpoints (especially large 4K MP4s), use a native streaming browser
+  // download via workspace_id query param so Chrome starts downloading immediately with
+  // native progress bar and zero in-memory blob buffering.
+  if (fullPath.includes("/workflow/assets/")) {
+    const hasWs = /[?&]workspace_id=/.test(fullPath);
+    const hasDl = /[?&]download=/.test(fullPath);
+    let directUrl = fullPath;
+    if (!hasWs && workspace) {
+      directUrl += `${directUrl.includes("?") ? "&" : "?"}workspace_id=${encodeURIComponent(workspace)}`;
+    }
+    if (!hasDl) {
+      directUrl += `${directUrl.includes("?") ? "&" : "?"}download=true`;
+    }
+    const a = document.createElement("a");
+    a.href = directUrl;
+    a.download = name;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+
+  const r = await fetch(fullPath, {
+    headers: { "X-Workspace-ID": workspace },
   });
-  if (!r.ok) throw new Error("Download failed");
+  if (!r.ok) throw new Error(`Download failed (HTTP ${r.status})`);
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 export default function Lyrics() {
   const nav = useNavigate();
