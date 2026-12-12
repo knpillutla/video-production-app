@@ -888,274 +888,351 @@ export function CharacterCastingPanel({
               )}
             </div>
 
-                {/* STEP 2: Per-Concert Arena & Band Stage Hero Shot */}
-                <div style={{ display: "grid", gap: "0.55rem", padding: "0.7rem", borderRadius: 10, background: "rgba(255,255,255,0.72)", border: "1px solid rgba(15,23,42,0.1)" }}>
-                  <div>
-                    <strong style={{ fontSize: "0.85rem", color: "#111827" }}>
-                      Step 2 · This Concert&apos;s Arena &amp; Stage Hero Shot (Locks Outfits &amp; Venue)
-                    </strong>
-                    <div style={{ fontSize: "0.76rem", color: "#4b5563" }}>
-                      Places your locked band members on <strong>this concert&apos;s</strong> stage with their exact studio outfits &amp; instruments (zero collage frames).
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                    <select
-                      aria-label="Stage hero image model"
-                      value={ccEngine}
-                      onChange={(e) => setCcEngine(e.target.value as "gemini" | "gemini_pro" | "openai")}
-                      style={{ width: "auto", margin: 0, fontSize: "0.83rem" }}
-                    >
-                      <option value="gemini">Nano Banana Standard (~$0.04 · Default)</option>
-                      <option value="gemini_pro">Nano Banana Pro (~$0.15 · Ultra)</option>
-                      <option value="openai">OpenAI GPT-Image (Direct OpenAI)</option>
-                    </select>
-                    <input
-                      value={ccTweak}
-                      onChange={(e) => setCcTweak(e.target.value)}
-                      placeholder="Optional arena/stage tweak (e.g. outdoor Hyderabad stadium night, neon cyan/gold lasers)..."
-                      style={{ flex: 1, minWidth: 220, margin: 0, fontSize: "0.83rem" }}
-                    />
-                    <Button
-                      disabled={busyAny || !hasMembers}
-                      onClick={() => {
-                        setCcMsg("Generating clean 16:9 Concert Stage Hero Shot with your locked band members...");
-                        generateStageHero.mutate();
-                      }}
-                    >
-                      {generateStageHero.isPending ? <RefreshCw size={14} /> : <Sparkles size={14} />}
-                      {generateStageHero.isPending
-                        ? "Generating stage hero..."
-                        : cands.length > 0 || data.concert_collage_approved
-                          ? "Regenerate Stage Hero"
-                          : "Generate Stage Hero"}
-                    </Button>
-                  </div>
+            {/* STEP 2: Per-Concert Arena & Band Stage Hero Shot */}
+            <div style={{ display: "grid", gap: "0.55rem", padding: "0.7rem", borderRadius: 10, background: "rgba(255,255,255,0.72)", border: "1px solid rgba(15,23,42,0.1)" }}>
+              <div>
+                <strong style={{ fontSize: "0.85rem", color: "#111827" }}>
+                  Step 2 · This Concert&apos;s Arena &amp; Stage Hero Shot (Locks Outfits &amp; Venue)
+                </strong>
+                <div style={{ fontSize: "0.76rem", color: "#4b5563" }}>
+                  Places your locked band members on <strong>this concert&apos;s</strong> stage with their exact studio outfits &amp; instruments (zero collage frames).
                 </div>
-                {ccMsg && (
-                  <div style={{ fontSize: "0.78rem", color: "#166534", fontWeight: 600 }}>
-                    {ccMsg}
-                  </div>
-                )}
-
-              {cands.length > 0 && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "0.7rem" }}>
-                  {cands.map((cand) => (
-                    <div
-                      key={cand.id}
-                      style={{
-                        background: "#fff",
-                        borderRadius: 10,
-                        border: "1px solid #d1d5db",
-                        padding: "0.5rem",
-                        display: "grid",
-                        gap: "0.45rem",
-                      }}
-                    >
-                      <AuthImg
-                        url={cand.preview_url}
-                        alt={cand.label}
-                        onClick={() => setZoomUrl(cand.preview_url)}
-                        style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 7, display: "block", cursor: "zoom-in" }}
-                      />
-                      <div style={{ fontSize: "0.75rem", color: "#374151", fontWeight: 600 }}>
-                        {cand.label} ({cand.engine})
-                      </div>
-                      <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
-                        <Button
-                          variant="outline"
-                          disabled={busyAny || deleteConcertCollage.isPending}
-                          onClick={() => deleteConcertCollage.mutate(cand.id)}
-                          style={{ padding: "0.35rem 0.5rem", color: "#b91c1c", borderColor: "#fca5a5" }}
-                        >
-                          <Trash2 size={13} />
-                        </Button>
-                        <Button
-                          disabled={busyAny}
-                          onClick={() => {
-                            setCcMsg("Locking this Concert Stage Hero for all shots...");
-                            approveConcertCollage.mutate(cand.id);
-                          }}
-                          style={{ flex: 1, fontSize: "0.76rem", padding: "0.35rem 0.55rem" }}
-                        >
-                          <Check size={13} />
-                          Use as Concert Stage Reference
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Active Locked Stage Hero preview */}
-              {data.concert_collage_approved && data.concert_collage_url && (
-                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", paddingTop: "0.4rem", borderTop: "1px solid #bbf7d0" }}>
-                  <div style={{ width: 176, background: "#fff", borderRadius: 8, border: "2px solid #16a34a", padding: 4, flexShrink: 0 }}>
-                    <AuthImg
-                      url={data.concert_collage_url}
-                      alt="Approved Concert Stage Hero"
-                      onClick={() => setZoomUrl(data.concert_collage_url || null)}
-                      style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 6, display: "block", cursor: "zoom-in" }}
-                    />
-                  </div>
-                  <div style={{ fontSize: "0.8rem", color: "#14532d" }}>
-                    <strong>✅ Active Concert Stage Reference Locked</strong>
-                    <div>Every concert photo below uses this Stage Hero + your band&apos;s locked 3-angle turnarounds.</div>
-                  </div>
-                </div>
-              )}
-            </>
-        )}
-            {zoomUrl && (() => {
-              const concertGallery: { url: string; label: string }[] = [];
-              const seen = new Set<string>();
-              const pushItem = (url?: string | null, label?: string) => {
-                if (!url || seen.has(url)) return;
-                seen.add(url);
-                concertGallery.push({ url, label: label || "Preview" });
-              };
-              for (const m of data.concert_band_members || []) {
-                pushItem(m.preview_url, `${m.name} · ${m.role} (Studio Portrait)`);
-                if (m.turnaround_preview_url) {
-                  pushItem(m.turnaround_preview_url, `${m.name} · ${m.role} (3-Angle Pose)`);
-                }
-              }
-              for (const cand of data.concert_collage_candidates || []) {
-                pushItem(cand.preview_url, `Stage Hero · ${cand.label}`);
-              }
-              if (data.concert_collage_url) {
-                pushItem(data.concert_collage_url, "Active Locked Concert Stage Hero");
-              }
-              return (
-                <CastingLightbox
-                  items={concertGallery}
-                  activeUrl={zoomUrl}
-                  onSelectUrl={(u) => setZoomUrl(u)}
-                  onClose={() => setZoomUrl(null)}
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                <select
+                  aria-label="Stage hero image model"
+                  value={ccEngine}
+                  onChange={(e) => setCcEngine(e.target.value as "gemini" | "gemini_pro" | "openai")}
+                  style={{ width: "auto", margin: 0, fontSize: "0.83rem" }}
+                >
+                  <option value="gemini">Nano Banana Standard (~$0.04 · Default)</option>
+                  <option value="gemini_pro">Nano Banana Pro (~$0.15 · Ultra)</option>
+                  <option value="openai">OpenAI GPT-Image (Direct OpenAI)</option>
+                </select>
+                <input
+                  value={ccTweak}
+                  onChange={(e) => setCcTweak(e.target.value)}
+                  placeholder="Optional arena/stage tweak (e.g. outdoor Hyderabad stadium night, neon cyan/gold lasers)..."
+                  style={{ flex: 1, minWidth: 220, margin: 0, fontSize: "0.83rem" }}
                 />
-              );
-            })()}
-          </div>
-        );
+                <Button
+                  disabled={busyAny || !hasMembers}
+                  onClick={() => {
+                    setCcMsg("Generating clean 16:9 Concert Stage Hero Shot with your locked band members...");
+                    generateStageHero.mutate();
+                  }}
+                >
+                  {generateStageHero.isPending ? <RefreshCw size={14} /> : <Sparkles size={14} />}
+                  {generateStageHero.isPending
+                    ? "Generating stage hero..."
+                    : cands.length > 0 || data.concert_collage_approved
+                      ? "Regenerate Stage Hero"
+                      : "Generate Stage Hero"}
+                </Button>
+              </div>
+            </div>
+            {ccMsg && (
+              <div style={{ fontSize: "0.78rem", color: "#166534", fontWeight: 600 }}>
+                {ccMsg}
+              </div>
+            )}
+
+            {cands.length > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "0.7rem" }}>
+                {cands.map((cand) => (
+                  <div
+                    key={cand.id}
+                    style={{
+                      background: "#fff",
+                      borderRadius: 10,
+                      border: "1px solid #d1d5db",
+                      padding: "0.5rem",
+                      display: "grid",
+                      gap: "0.45rem",
+                    }}
+                  >
+                    <AuthImg
+                      url={cand.preview_url}
+                      alt={cand.label}
+                      onClick={() => setZoomUrl(cand.preview_url)}
+                      style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 7, display: "block", cursor: "zoom-in" }}
+                    />
+                    <div style={{ fontSize: "0.75rem", color: "#374151", fontWeight: 600 }}>
+                      {cand.label} ({cand.engine})
+                    </div>
+                    <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                      <Button
+                        variant="outline"
+                        disabled={busyAny || deleteConcertCollage.isPending}
+                        onClick={() => deleteConcertCollage.mutate(cand.id)}
+                        style={{ padding: "0.35rem 0.5rem", color: "#b91c1c", borderColor: "#fca5a5" }}
+                      >
+                        <Trash2 size={13} />
+                      </Button>
+                      <Button
+                        disabled={busyAny}
+                        onClick={() => {
+                          setCcMsg("Locking this Concert Stage Hero for all shots...");
+                          approveConcertCollage.mutate(cand.id);
+                        }}
+                        style={{ flex: 1, fontSize: "0.76rem", padding: "0.35rem 0.55rem" }}
+                      >
+                        <Check size={13} />
+                        Use as Concert Stage Reference
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Active Locked Stage Hero preview */}
+            {data.concert_collage_approved && data.concert_collage_url && (
+              <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", paddingTop: "0.4rem", borderTop: "1px solid #bbf7d0" }}>
+                <div style={{ width: 176, background: "#fff", borderRadius: 8, border: "2px solid #16a34a", padding: 4, flexShrink: 0 }}>
+                  <AuthImg
+                    url={data.concert_collage_url}
+                    alt="Approved Concert Stage Hero"
+                    onClick={() => setZoomUrl(data.concert_collage_url || null)}
+                    style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 6, display: "block", cursor: "zoom-in" }}
+                  />
+                </div>
+                <div style={{ fontSize: "0.8rem", color: "#14532d" }}>
+                  <strong>✅ Active Concert Stage Reference Locked</strong>
+                  <div>Every concert photo below uses this Stage Hero + your band&apos;s locked 3-angle turnarounds.</div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {zoomUrl && (() => {
+          const concertGallery: { url: string; label: string }[] = [];
+          const seen = new Set<string>();
+          const pushItem = (url?: string | null, label?: string) => {
+            if (!url || seen.has(url)) return;
+            seen.add(url);
+            concertGallery.push({ url, label: label || "Preview" });
+          };
+          for (const m of data.concert_band_members || []) {
+            pushItem(m.preview_url, `${m.name} · ${m.role} (Studio Portrait)`);
+            if (m.turnaround_preview_url) {
+              pushItem(m.turnaround_preview_url, `${m.name} · ${m.role} (3-Angle Pose)`);
+            }
+          }
+          for (const cand of data.concert_collage_candidates || []) {
+            pushItem(cand.preview_url, `Stage Hero · ${cand.label}`);
+          }
+          if (data.concert_collage_url) {
+            pushItem(data.concert_collage_url, "Active Locked Concert Stage Hero");
+          }
+          return (
+            <CastingLightbox
+              items={concertGallery}
+              activeUrl={zoomUrl}
+              onSelectUrl={(u) => setZoomUrl(u)}
+              onClose={() => setZoomUrl(null)}
+            />
+          );
+        })()}
+      </div>
+    );
   }
 
   const hasReferences = Boolean(data.approved) || Boolean(data.library_matches && data.library_matches.length > 0);
-        const autoOpen = Boolean(data.requires_manual_casting);
-        const expanded = isOpen !== null ? isOpen : autoOpen;
+  const autoOpen = Boolean(data.requires_manual_casting);
+  const expanded = isOpen !== null ? isOpen : autoOpen;
 
-        return (
-        <div
-          style={{
-            padding: "0.7rem 0.95rem",
-            borderRadius: "10px",
-            border: "1px solid rgba(180, 125, 25, 0.3)",
-            background: "rgba(255, 245, 220, 0.25)",
-            display: "grid",
-            gap: expanded ? "0.65rem" : "0",
-            marginBottom: "0.85rem",
-          }}
-        >
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setIsOpen(!expanded)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                setIsOpen(!expanded);
-              }
-            }}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: "0.5rem",
-              cursor: "pointer",
-              userSelect: "none",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-              <div>
-                <strong style={{ fontSize: "0.92rem", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                  <UserCheck size={16} />
-                  Character Casting &amp; Reference Lock ({activeChar || data.character_name || "Main Character"} · {selectedStyle || data.image_style})
-                </strong>
-                {expanded ? (
-                  <small style={{ display: "block", opacity: 0.78 }}>
-                    Approve 1 portrait first (or reuse a portrait from your Reference Library) so every generated scene keeps the exact same face, sacred adornments &amp; wardrobe.
-                  </small>
-                ) : (
-                  <small style={{ display: "block", opacity: 0.75 }}>
-                    {data.approved
-                      ? `Active reference: ${data.approved.title} — click to change or upload`
-                      : hasReferences
-                        ? `${data.library_matches?.length || 0} matching reference image(s) in library — click to choose or generate`
-                        : "Auto-cast enabled: a grand epic character reference will be generated & saved to your Reference Library automatically — click to customize"}
-                  </small>
-                )}
-              </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              {data.approved && (
-                <span
-                  className="badge"
-                  style={{ background: "#2e7d32", color: "#fff", fontSize: "0.75rem", padding: "0.25rem 0.55rem" }}
-                >
-                  Locked for all scenes
-                </span>
-              )}
-              <small style={{ opacity: 0.65, fontSize: "0.76rem" }}>{expanded ? "Hide" : "Expand"}</small>
-            </div>
+  return (
+    <div
+      style={{
+        padding: "0.7rem 0.95rem",
+        borderRadius: "10px",
+        border: "1px solid rgba(180, 125, 25, 0.3)",
+        background: "rgba(255, 245, 220, 0.25)",
+        display: "grid",
+        gap: expanded ? "0.65rem" : "0",
+        marginBottom: "0.85rem",
+      }}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setIsOpen(!expanded)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setIsOpen(!expanded);
+          }
+        }}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "0.5rem",
+          cursor: "pointer",
+          userSelect: "none",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          <div>
+            <strong style={{ fontSize: "0.92rem", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+              <UserCheck size={16} />
+              Character Casting &amp; Reference Lock ({activeChar || data.character_name || "Main Character"} · {selectedStyle || data.image_style})
+            </strong>
+            {expanded ? (
+              <small style={{ display: "block", opacity: 0.78 }}>
+                Approve 1 portrait first (or reuse a portrait from your Reference Library) so every generated scene keeps the exact same face, sacred adornments &amp; wardrobe.
+              </small>
+            ) : (
+              <small style={{ display: "block", opacity: 0.75 }}>
+                {data.approved
+                  ? `Active reference: ${data.approved.title} — click to change or upload`
+                  : hasReferences
+                    ? `${data.library_matches?.length || 0} matching reference image(s) in library — click to choose or generate`
+                    : "Auto-cast enabled: a grand epic character reference will be generated & saved to your Reference Library automatically — click to customize"}
+              </small>
+            )}
           </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+          {data.approved && (
+            <span
+              className="badge"
+              style={{ background: "#2e7d32", color: "#fff", fontSize: "0.75rem", padding: "0.25rem 0.55rem" }}
+            >
+              Locked for all scenes
+            </span>
+          )}
+          <small style={{ opacity: 0.65, fontSize: "0.76rem" }}>{expanded ? "Hide" : "Expand"}</small>
+        </div>
+      </div>
 
-          {expanded && (
-            <>
-              {/* Multi-Character Stepper Pills (loops through Jatayu -> Ravana -> Goddess Sita etc.) */}
-              {data.characters && data.characters.length > 1 && (
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <small style={{ opacity: 0.72, fontWeight: 600 }}>Characters:</small>
-                  {data.characters.map((ch, idx) => {
-                    const isCurrent = ch.name.toLowerCase() === (activeChar || data.character_name || "").toLowerCase();
+      {expanded && (
+        <>
+          {/* Multi-Character Stepper Pills (loops through Jatayu -> Ravana -> Goddess Sita etc.) */}
+          {data.characters && data.characters.length > 1 && (
+            <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+              <small style={{ opacity: 0.72, fontWeight: 600 }}>Characters:</small>
+              {data.characters.map((ch, idx) => {
+                const isCurrent = ch.name.toLowerCase() === (activeChar || data.character_name || "").toLowerCase();
+                return (
+                  <button
+                    key={ch.name}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedChar(ch.name);
+                      setTurnaroundBanner(null);
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.3rem",
+                      padding: "0.28rem 0.65rem",
+                      borderRadius: "999px",
+                      fontSize: "0.78rem",
+                      fontWeight: isCurrent ? 700 : 500,
+                      cursor: "pointer",
+                      border: isCurrent
+                        ? "2px solid #8a5a00"
+                        : ch.approved
+                          ? "1px solid rgba(46,125,50,0.45)"
+                          : "1px solid rgba(0,0,0,0.18)",
+                      background: isCurrent
+                        ? "#fff3cd"
+                        : ch.approved
+                          ? "rgba(46,125,50,0.12)"
+                          : "#fff",
+                      color: ch.approved ? "#1b5e20" : "#222",
+                    }}
+                  >
+                    <span>{ch.approved ? "✓" : `${idx + 1}.`}</span>
+                    <span>{ch.name}</span>
+                  </button>
+                );
+              })}
+              <small style={{ opacity: 0.72, marginLeft: "0.25rem" }}>
+                ({data.characters.filter((c) => c.approved).length}/{data.characters.length} locked)
+              </small>
+            </div>
+          )}
+
+          {/* Auto 4-Angle Turnaround Live Status & Thumbnails */}
+          {turnaroundBanner &&
+            turnaroundBanner.charName.trim().toLowerCase() === (data.character_name || "").trim().toLowerCase() && (
+              <div
+                style={{
+                  padding: "0.55rem 0.75rem",
+                  borderRadius: "8px",
+                  background: turnaroundBanner.status === "done" ? "rgba(46, 125, 50, 0.08)" : "rgba(99, 102, 241, 0.08)",
+                  border: `1px solid ${turnaroundBanner.status === "done" ? "rgba(46, 125, 50, 0.28)" : "rgba(99, 102, 241, 0.25)"}`,
+                  display: "grid",
+                  gap: "0.45rem",
+                }}
+              >
+                <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
+                  {turnaroundBanner.status === "running"
+                    ? `✨ Auto-generating 4-angle turnaround sheet for ${turnaroundBanner.charName} (Front Face · 90° Side Profile · Full-Body Front · Full-Body Back)...`
+                    : turnaroundBanner.status === "done"
+                      ? `✓ 4-angle studio turnaround saved for ${turnaroundBanner.charName} (Front · Side · Full · Back)`
+                      : `⚠️ Could not auto-extract turnaround for ${turnaroundBanner.charName} — you can retry from their pill above.`}
+                </div>
+              )}
+
+              {data.characters && data.characters.some((c) => !c.approved) && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.6rem",
+                    flexWrap: "wrap",
+                    padding: "0.5rem 0.75rem",
+                    borderRadius: 8,
+                    background: "#fffbeb",
+                    border: "1px solid #f59e0b",
+                    color: "#92400e",
+                    fontSize: "0.78rem",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  <span>
+                    <strong>⚠ Uncast characters:</strong>{" "}
+                    {data.characters
+                      .filter((c) => !c.approved)
+                      .map((c) => c.name)
+                      .join(", ")}{" "}
+                    — uncast characters will change faces/outfits between scenes. Lock a 4-pose sheet for each before generating images.
+                  </span>
+                  {(() => {
+                    const firstUncast = data.characters.find((c) => !c.approved);
+                    if (!firstUncast) return null;
                     return (
                       <button
-                        key={ch.name}
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedChar(ch.name);
+                          setSelectedChar(firstUncast.name);
                           setTurnaroundBanner(null);
                         }}
                         style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.3rem",
-                          padding: "0.28rem 0.65rem",
-                          borderRadius: "999px",
-                          fontSize: "0.78rem",
-                          fontWeight: isCurrent ? 700 : 500,
+                          padding: "0.24rem 0.6rem",
+                          borderRadius: 6,
+                          border: "1px solid #d97706",
+                          background: "#fef3c7",
+                          color: "#92400e",
+                          fontWeight: 600,
+                          fontSize: "0.75rem",
                           cursor: "pointer",
-                          border: isCurrent
-                            ? "2px solid #8a5a00"
-                            : ch.approved
-                              ? "1px solid rgba(46,125,50,0.45)"
-                              : "1px solid rgba(0,0,0,0.18)",
-                          background: isCurrent
-                            ? "#fff3cd"
-                            : ch.approved
-                              ? "rgba(46,125,50,0.12)"
-                              : "#fff",
-                          color: ch.approved ? "#1b5e20" : "#222",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        <span>{ch.approved ? "✓" : `${idx + 1}.`}</span>
-                        <span>{ch.name}</span>
+                        Cast {firstUncast.name} →
                       </button>
                     );
-                  })}
-                  <small style={{ opacity: 0.72, marginLeft: "0.25rem" }}>
-                    ({data.characters.filter((c) => c.approved).length}/{data.characters.length} locked)
-                  </small>
+                  })()}
                 </div>
               )}
 
@@ -1164,458 +1241,440 @@ export function CharacterCastingPanel({
                 turnaroundBanner.charName.trim().toLowerCase() === (data.character_name || "").trim().toLowerCase() && (
                   <div
                     style={{
-                      padding: "0.55rem 0.75rem",
-                      borderRadius: "8px",
-                      background: turnaroundBanner.status === "done" ? "rgba(46, 125, 50, 0.08)" : "rgba(99, 102, 241, 0.08)",
-                      border: `1px solid ${turnaroundBanner.status === "done" ? "rgba(46, 125, 50, 0.28)" : "rgba(99, 102, 241, 0.25)"}`,
                       display: "grid",
-                      gap: "0.45rem",
+                      gridTemplateColumns:
+                        turnaroundBanner.views!.length === 1
+                          ? "minmax(220px, 460px)"
+                          : "repeat(4, minmax(90px, 130px))",
+                      gap: "0.5rem",
                     }}
                   >
-                    <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                      {turnaroundBanner.status === "running"
-                        ? `✨ Auto-generating 4-angle turnaround sheet for ${turnaroundBanner.charName} (Front Face · 90° Side Profile · Full-Body Front · Full-Body Back)...`
-                        : turnaroundBanner.status === "done"
-                          ? `✓ 4-angle studio turnaround saved for ${turnaroundBanner.charName} (Front · Side · Full · Back)`
-                          : `⚠️ Could not auto-extract turnaround for ${turnaroundBanner.charName} — you can retry from their pill above.`}
-                    </div>
-                    {turnaroundBanner.status === "done" && (turnaroundBanner.views?.length || 0) > 0 && (
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns:
-                            turnaroundBanner.views!.length === 1
-                              ? "minmax(220px, 460px)"
-                              : "repeat(4, minmax(90px, 130px))",
-                          gap: "0.5rem",
-                        }}
-                      >
-                        {turnaroundBanner.views!.map((v) => (
-                          <div key={v.key} style={{ display: "grid", gap: "0.2rem", textAlign: "center" }}>
-                            <AuthImg url={v.preview_url} alt={v.label} onClick={() => setZoomUrl(v.preview_url)} />
-                            <small style={{ fontSize: "0.72rem", fontWeight: 600 }}>
-                              {v.key === "sheet" ? "Unified 4-Pose Reference Sheet" : v.label}
-                            </small>
-                          </div>
-                        ))}
+                    {turnaroundBanner.views!.map((v) => (
+                      <div key={v.key} style={{ display: "grid", gap: "0.2rem", textAlign: "center" }}>
+                        <AuthImg url={v.preview_url} alt={v.label} onClick={() => setZoomUrl(v.preview_url)} />
+                        <small style={{ fontSize: "0.72rem", fontWeight: 600 }}>
+                          {v.key === "sheet" ? "Unified 4-Pose Reference Sheet" : v.label}
+                        </small>
                       </div>
-                    )}
+                    ))}
                   </div>
-                )}
-
-              {/* Approved Portrait Banner */}
-              {data.approved && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.75rem",
-                    padding: "0.55rem 0.7rem",
-                    borderRadius: "8px",
-                    background: "rgba(46, 125, 50, 0.08)",
-                    border: "1px solid rgba(46, 125, 50, 0.28)",
-                  }}
-                >
-                  <div style={{ width: "64px", flexShrink: 0 }}>
-                    <AuthImg url={data.approved.preview_url} alt={data.approved.title} onClick={() => setZoomUrl(data.approved!.preview_url)} />
-                  </div>
-                  <div style={{ flex: 1, fontSize: "0.84rem" }}>
-                    <strong>Active Character Reference:</strong> {data.approved.title}
-                    <div style={{ opacity: 0.75, fontSize: "0.76rem", marginTop: "0.15rem" }}>
-                      Tags: {(data.approved.tags || []).join(", ")} — Saved in Reference Library &amp; ready for image generation.
-                    </div>
-                  </div>
-                  {!(data.approved.tags || []).includes("studio-portrait") && (
-                    <Button
-                      variant="ghost"
-                      disabled={extractStudioPortrait.isPending}
-                      onClick={() => extractStudioPortrait.mutate({ character: activeChar || data.character_name, asset_id: data.approved?.id })}
-                      title="Creates 4 clean neutral-gray studio turnaround references (Front Face · 90° Side Profile · Full-Body Front · Full-Body Back) preserving 100% of this exact likeness and wardrobe from every angle"
-                    >
-                      <Sparkles size={14} />
-                      {extractStudioPortrait.isPending ? "Generating 4-angle turnaround (~15s)..." : "Extract 4-angle turnaround (Front · Side · Full · Back)"}
-                    </Button>
-                  )}
-                </div>
-              )}
-
-              {/* Matching Portraits in Reference Library */}
-              {(data.library_matches && data.library_matches.length > 0) && (
-                <div
-                  style={{
-                    padding: "0.6rem 0.75rem",
-                    borderRadius: "8px",
-                    background: "rgba(33, 150, 243, 0.06)",
-                    border: "1px solid rgba(33, 150, 243, 0.24)",
-                    display: "grid",
-                    gap: "0.5rem",
-                  }}
-                >
-                  <strong style={{ fontSize: "0.84rem" }}>
-                    Reference Library matches for {data.character_name} ({data.library_matches.length})
-                  </strong>
-                  <div style={{ display: "flex", gap: "0.65rem", overflowX: "auto", paddingBottom: "0.2rem" }}>
-                    {data.library_matches.map((item) => {
-                      const isTurnaround = (data.turnaround_ids || []).includes(item.id);
-                      const isLocked = data.approved?.id === item.id || isTurnaround;
-                      return (
-                        <div
-                          key={item.id}
-                          style={{
-                            width: "140px",
-                            flexShrink: 0,
-                            padding: "0.4rem",
-                            borderRadius: "8px",
-                            background: "#fff",
-                            border: isLocked ? "2px solid #2e7d32" : "1px solid rgba(0,0,0,0.12)",
-                            display: "grid",
-                            gap: "0.35rem",
-                          }}
-                        >
-                          <AuthImg url={item.preview_url} alt={item.title} onClick={() => setZoomUrl(item.preview_url)} />
-                          <small style={{ fontSize: "0.72rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={item.title}>
-                            {item.title}
-                          </small>
-                          <Button
-                            disabled={selectPortrait.isPending || isLocked}
-                            onClick={() => selectPortrait.mutate({ library_asset_id: item.id })}
-                            style={{ width: "100%", justifyContent: "center", fontSize: "0.74rem", padding: "0.28rem 0.4rem" }}
-                          >
-                            <Check size={12} />
-                            {isTurnaround ? "Locked (4-Angle)" : isLocked ? "Active" : "Use reference"}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Cast Existing Actor (Alias · $0) — reuse any saved actor's 4-angle portraits & voice for this character name! */}
-              {data.library_actors && data.library_actors.length > 0 && (
-                <div
-                  style={{
-                    padding: "0.6rem 0.75rem",
-                    borderRadius: "10px",
-                    background: "rgba(16, 185, 129, 0.06)",
-                    border: "1px solid rgba(16, 185, 129, 0.28)",
-                    display: "grid",
-                    gap: "0.45rem",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.4rem" }}>
-                    <strong style={{ fontSize: "0.82rem", color: "#065f46" }}>
-                      🎭 Cast Existing Actor as &ldquo;{data.character_name}&rdquo; (Alias · $0 — reuses 4-angle portraits &amp; voice)
-                    </strong>
-                    {data.alias_of && (
-                      <span style={{ fontSize: "0.74rem", fontWeight: 700, padding: "0.12rem 0.5rem", borderRadius: "999px", background: "#059669", color: "#fff" }}>
-                        Alias of {data.alias_of}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: "flex", gap: "0.55rem", overflowX: "auto", paddingBottom: "0.15rem" }}>
-                    {data.library_actors.map((actor) => {
-                      const isCurrentAlias =
-                        data.approved?.id === actor.asset_id ||
-                        (data.alias_of || "").toLowerCase() === actor.actor_name.toLowerCase();
-                      return (
-                        <div
-                          key={`${actor.actor_name}-${actor.asset_id}`}
-                          style={{
-                            width: "132px",
-                            flexShrink: 0,
-                            padding: "0.35rem",
-                            borderRadius: "8px",
-                            background: "#fff",
-                            border: isCurrentAlias ? "2px solid #059669" : "1px solid rgba(0,0,0,0.12)",
-                            display: "grid",
-                            gap: "0.28rem",
-                          }}
-                        >
-                          <AuthImg url={actor.preview_url} alt={actor.actor_name} onClick={() => setZoomUrl(actor.preview_url)} />
-                          <div style={{ fontSize: "0.74rem", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={actor.actor_name}>
-                            {actor.actor_name}
-                          </div>
-                          <div style={{ fontSize: "0.66rem", color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={actor.voice_label || ""}>
-                            {actor.turnaround_count > 0 ? `${actor.turnaround_count} angles` : "1 portrait"}
-                            {actor.voice_label ? ` · ${actor.voice_label.split("(")[0].trim()}` : ""}
-                          </div>
-                          <Button
-                            disabled={selectPortrait.isPending || isCurrentAlias}
-                            onClick={() =>
-                              selectPortrait.mutate({
-                                library_asset_id: actor.asset_id,
-                                alias_actor_name: actor.actor_name,
-                              })
-                            }
-                            style={{ width: "100%", justifyContent: "center", fontSize: "0.7rem", padding: "0.24rem 0.35rem" }}
-                          >
-                            <Check size={11} />
-                            {isCurrentAlias ? "Active Alias" : "Use ($0)"}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Controls: engine selector + optional styling tweak + Generate / Regenerate 3 versions */}
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                <select
-                  aria-label="Character casting engine"
-                  value={activeEngine}
-                  onChange={(e) => setCastingEngine(e.target.value)}
-                  style={{ width: "auto", margin: 0, fontSize: "0.84rem" }}
-                >
-                  <option value="z_image">Z-Image Turbo (Best for Humans · $0.01)</option>
-                  <option value="gemini">Nano Banana (Best for Deities &amp; Sacred Art)</option>
-                  <option value="openai">OpenAI GPT-Image (Direct OpenAI · No fal.ai)</option>
-                </select>
-                <input
-                  value={tweakNotes}
-                  onChange={(e) => setTweakNotes(e.target.value)}
-                  placeholder="Optional look tweak (e.g. brighter kumkum tilak, rudraksha mala, saffron silk shawl, warm radiant smile)"
-                  style={{ flex: 2, minWidth: "240px", margin: 0, fontSize: "0.84rem" }}
-                />
-                <input
-                  value={extraTags}
-                  onChange={(e) => setExtraTags(e.target.value)}
-                  placeholder="Optional tags for library"
-                  style={{ flex: 0.8, minWidth: "150px", margin: 0, fontSize: "0.84rem" }}
-                />
-                <Button
-                  disabled={generate3.isPending}
-                  onClick={() => generate3.mutate()}
-                >
-                  {data.candidates.length > 0 ? <RefreshCw size={14} /> : <Sparkles size={14} />}
-                  {generate3.isPending
-                    ? "Generating 3 portraits (~8s)..."
-                    : data.candidates.length > 0
-                      ? "Regenerate 3 more versions"
-                      : "Generate 3 character versions"}
-                </Button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      uploadReference.mutate(f);
-                      e.target.value = "";
-                    }
-                  }}
-                />
-                <Button
-                  variant="ghost"
-                  disabled={uploadReference.isPending}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload size={14} />
-                  {uploadReference.isPending ? "Uploading..." : "Upload reference image"}
-                </Button>
-                {data.candidates.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    disabled={clearCandidates.isPending}
-                    onClick={() => clearCandidates.mutate()}
-                  >
-                    <Trash2 size={14} />
-                    {clearCandidates.isPending ? "Clearing..." : "Clear generated images"}
-                  </Button>
                 )}
               </div>
+            )}
 
-              {(generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error) && (
-                <small style={{ color: "#b71c1c" }}>
-                  {String(
-                    (generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error) instanceof Error
-                      ? (generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error)?.message
-                      : "Action failed",
-                  )}
-                </small>
-              )}
-
-              {/* 3 Side-by-Side Candidates */}
-              {casting.isPlaceholderData ? (
-                <div style={{ padding: "0.75rem", fontSize: "0.84rem", opacity: 0.72 }}>
-                  Loading {activeChar} casting state…
+          {/* Approved Portrait Banner */}
+          {data.approved && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.75rem",
+                padding: "0.55rem 0.7rem",
+                borderRadius: "8px",
+                background: "rgba(46, 125, 50, 0.08)",
+                border: "1px solid rgba(46, 125, 50, 0.28)",
+              }}
+            >
+              <div style={{ width: "64px", flexShrink: 0 }}>
+                <AuthImg url={data.approved.preview_url} alt={data.approved.title} onClick={() => setZoomUrl(data.approved!.preview_url)} />
+              </div>
+              <div style={{ flex: 1, fontSize: "0.84rem" }}>
+                <strong>Active Character Reference:</strong> {data.approved.title}
+                <div style={{ opacity: 0.75, fontSize: "0.76rem", marginTop: "0.15rem" }}>
+                  Tags: {(data.approved.tags || []).join(", ")} — Saved in Reference Library &amp; ready for image generation.
                 </div>
-              ) : data.candidates.length > 0 && (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                    gap: "0.75rem",
-                  }}
+              </div>
+              {!(data.approved.tags || []).includes("studio-portrait") && (
+                <Button
+                  variant="ghost"
+                  disabled={extractStudioPortrait.isPending}
+                  onClick={() => extractStudioPortrait.mutate({ character: activeChar || data.character_name, asset_id: data.approved?.id })}
+                  title="Creates 4 clean neutral-gray studio turnaround references (Front Face · 90° Side Profile · Full-Body Front · Full-Body Back) preserving 100% of this exact likeness and wardrobe from every angle"
                 >
-                  {data.candidates.map((cand, idx) => (
-                    <div
-                      key={cand.id}
-                      style={{
-                        padding: "0.5rem",
-                        borderRadius: "9px",
-                        background: cand.recommended ? "rgba(46, 125, 50, 0.06)" : "#fff",
-                        border: cand.recommended ? "2px solid #2e7d32" : "1px solid rgba(0,0,0,0.12)",
-                        display: "grid",
-                        gap: "0.45rem",
-                        alignContent: "start",
-                      }}
-                    >
-                      {cand.recommended && (
-                        <div
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "0.3rem",
-                            background: "#2e7d32",
-                            color: "#fff",
-                            fontSize: "0.72rem",
-                            fontWeight: 600,
-                            padding: "0.2rem 0.5rem",
-                            borderRadius: "6px",
-                            width: "fit-content",
-                          }}
-                        >
-                          ★ AI Recommended (Most Authentic)
-                        </div>
-                      )}
-                      <AuthImg url={cand.preview_url} alt={cand.label} onClick={() => setZoomUrl(cand.preview_url)} />
-                      <div style={{ fontSize: "0.8rem", fontWeight: 600 }}>
-                        Version {idx + 1} · {cand.label}
-                      </div>
-                      {cand.recommended && cand.recommendation_reason && (
-                        <small style={{ fontSize: "0.74rem", lineHeight: 1.35, color: "#1b5e20" }}>
-                          {cand.recommendation_reason}
-                        </small>
-                      )}
-                      <Button
-                        disabled={selectPortrait.isPending}
-                        onClick={() => selectPortrait.mutate({ candidate_id: cand.id })}
-                      >
-                        <Check size={14} />
-                        {selectPortrait.isPending ? "Saving..." : "Select & Save to Library"}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                  <Sparkles size={14} />
+                  {extractStudioPortrait.isPending ? "Generating 4-angle turnaround (~15s)..." : "Extract 4-angle turnaround (Front · Side · Full · Back)"}
+                </Button>
               )}
-              {/* Character Voice Mapping (Lead vs Supporting — Distinct Auto-Assigned Voices) */}
-              {(charVoices.data?.characters?.length || 0) > 0 && (
-                <div
-                  style={{
-                    marginTop: "0.4rem",
-                    padding: "0.7rem 0.85rem",
-                    borderRadius: "10px",
-                    background: "rgba(99, 102, 241, 0.05)",
-                    border: "1px solid rgba(99, 102, 241, 0.2)",
-                    display: "grid",
-                    gap: "0.45rem",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.4rem" }}>
-                    <strong style={{ fontSize: "0.84rem" }}>
-                      🎙️ Character Voice Mapping ({charVoices.data!.language.toUpperCase()} · Lead vs Supporting)
-                    </strong>
-                    <small style={{ opacity: 0.75, fontSize: "0.74rem" }}>
-                      Auto-assigned distinct voices by gender &amp; role — switch any character below
-                    </small>
-                  </div>
-                  <div style={{ display: "grid", gap: "0.4rem" }}>
-                    {charVoices.data!.characters.map((ch) => {
-                      const isLead = ch.billing === "lead";
-                      return (
-                        <div
-                          key={ch.name}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "0.6rem",
-                            flexWrap: "wrap",
-                            padding: "0.4rem 0.55rem",
-                            borderRadius: "8px",
-                            background: "#fff",
-                            border: "1px solid rgba(0,0,0,0.08)",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-                            <span
-                              style={{
-                                fontSize: "0.68rem",
-                                fontWeight: 700,
-                                textTransform: "uppercase",
-                                padding: "0.14rem 0.45rem",
-                                borderRadius: "999px",
-                                background: isLead ? "#fef3c7" : "#e5e7eb",
-                                color: isLead ? "#92400e" : "#374151",
-                              }}
-                            >
-                              {isLead ? "★ Lead" : ch.billing || "Supporting"}
-                            </span>
-                            <strong style={{ fontSize: "0.83rem" }}>{ch.name}</strong>
-                            <small style={{ opacity: 0.68, fontSize: "0.74rem" }}>
-                              ({ch.gender}{ch.role ? ` · ${ch.role}` : ""})
-                            </small>
-                          </div>
-                          <select
-                            value={ch.voice_id}
-                            disabled={saveCharVoice.isPending}
-                            onChange={(e) => {
-                              const picked = (charVoices.data?.voice_options || []).find((o) => o.id === e.target.value);
-                              if (picked) {
-                                saveCharVoice.mutate({ name: ch.name, opt: picked });
-                              }
-                            }}
-                            style={{ width: "auto", minWidth: "240px", fontSize: "0.8rem", padding: "0.28rem 0.45rem" }}
-                          >
-                            {(charVoices.data?.voice_options || []).map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.gender === "female" ? "♀ " : "♂ "}{opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
+            </div>
           )}
 
-          {/* Click-to-zoom full-size lightbox with Prev/Next navigation */}
-          {zoomUrl && (() => {
-            const castGallery: { url: string; label: string }[] = [];
-            const seen = new Set<string>();
-            const pushItem = (url?: string | null, label?: string) => {
-              if (!url || seen.has(url)) return;
-              seen.add(url);
-              castGallery.push({ url, label: label || "Character Preview" });
-            };
-            if (data.approved?.preview_url) {
-              pushItem(data.approved.preview_url, data.approved.title);
-            }
-            for (const cand of data.candidates || []) {
-              pushItem(cand.preview_url, cand.label);
-            }
-            for (const item of data.library_matches || []) {
-              pushItem(item.preview_url, item.title);
-            }
-            for (const actor of data.library_actors || []) {
-              pushItem(actor.preview_url, actor.actor_name);
-            }
-            return (
-              <CastingLightbox
-                items={castGallery}
-                activeUrl={zoomUrl}
-                onSelectUrl={(u) => setZoomUrl(u)}
-                onClose={() => setZoomUrl(null)}
-              />
-            );
-          })()}
-        </div>
+          {/* Matching Portraits in Reference Library */}
+          {(data.library_matches && data.library_matches.length > 0) && (
+            <div
+              style={{
+                padding: "0.6rem 0.75rem",
+                borderRadius: "8px",
+                background: "rgba(33, 150, 243, 0.06)",
+                border: "1px solid rgba(33, 150, 243, 0.24)",
+                display: "grid",
+                gap: "0.5rem",
+              }}
+            >
+              <strong style={{ fontSize: "0.84rem" }}>
+                Reference Library matches for {data.character_name} ({data.library_matches.length})
+              </strong>
+              <div style={{ display: "flex", gap: "0.65rem", overflowX: "auto", paddingBottom: "0.2rem" }}>
+                {data.library_matches.map((item) => {
+                  const isTurnaround = (data.turnaround_ids || []).includes(item.id);
+                  const isLocked = data.approved?.id === item.id || isTurnaround;
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        width: "140px",
+                        flexShrink: 0,
+                        padding: "0.4rem",
+                        borderRadius: "8px",
+                        background: "#fff",
+                        border: isLocked ? "2px solid #2e7d32" : "1px solid rgba(0,0,0,0.12)",
+                        display: "grid",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      <AuthImg url={item.preview_url} alt={item.title} onClick={() => setZoomUrl(item.preview_url)} />
+                      <small style={{ fontSize: "0.72rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={item.title}>
+                        {item.title}
+                      </small>
+                      <Button
+                        disabled={selectPortrait.isPending || isLocked}
+                        onClick={() => selectPortrait.mutate({ library_asset_id: item.id })}
+                        style={{ width: "100%", justifyContent: "center", fontSize: "0.74rem", padding: "0.28rem 0.4rem" }}
+                      >
+                        <Check size={12} />
+                        {isTurnaround ? "Locked (4-Angle)" : isLocked ? "Active" : "Use reference"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Cast Existing Actor (Alias · $0) — reuse any saved actor's 4-angle portraits & voice for this character name! */}
+          {data.library_actors && data.library_actors.length > 0 && (
+            <div
+              style={{
+                padding: "0.6rem 0.75rem",
+                borderRadius: "10px",
+                background: "rgba(16, 185, 129, 0.06)",
+                border: "1px solid rgba(16, 185, 129, 0.28)",
+                display: "grid",
+                gap: "0.45rem",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.4rem" }}>
+                <strong style={{ fontSize: "0.82rem", color: "#065f46" }}>
+                  🎭 Cast Existing Actor as &ldquo;{data.character_name}&rdquo; (Alias · $0 — reuses 4-angle portraits &amp; voice)
+                </strong>
+                {data.alias_of && (
+                  <span style={{ fontSize: "0.74rem", fontWeight: 700, padding: "0.12rem 0.5rem", borderRadius: "999px", background: "#059669", color: "#fff" }}>
+                    Alias of {data.alias_of}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: "0.55rem", overflowX: "auto", paddingBottom: "0.15rem" }}>
+                {data.library_actors.map((actor) => {
+                  const isCurrentAlias =
+                    data.approved?.id === actor.asset_id ||
+                    (data.alias_of || "").toLowerCase() === actor.actor_name.toLowerCase();
+                  return (
+                    <div
+                      key={`${actor.actor_name}-${actor.asset_id}`}
+                      style={{
+                        width: "132px",
+                        flexShrink: 0,
+                        padding: "0.35rem",
+                        borderRadius: "8px",
+                        background: "#fff",
+                        border: isCurrentAlias ? "2px solid #059669" : "1px solid rgba(0,0,0,0.12)",
+                        display: "grid",
+                        gap: "0.28rem",
+                      }}
+                    >
+                      <AuthImg url={actor.preview_url} alt={actor.actor_name} onClick={() => setZoomUrl(actor.preview_url)} />
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={actor.actor_name}>
+                        {actor.actor_name}
+                      </div>
+                      <div style={{ fontSize: "0.66rem", color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={actor.voice_label || ""}>
+                        {actor.turnaround_count > 0 ? `${actor.turnaround_count} angles` : "1 portrait"}
+                        {actor.voice_label ? ` · ${actor.voice_label.split("(")[0].trim()}` : ""}
+                      </div>
+                      <Button
+                        disabled={selectPortrait.isPending || isCurrentAlias}
+                        onClick={() =>
+                          selectPortrait.mutate({
+                            library_asset_id: actor.asset_id,
+                            alias_actor_name: actor.actor_name,
+                          })
+                        }
+                        style={{ width: "100%", justifyContent: "center", fontSize: "0.7rem", padding: "0.24rem 0.35rem" }}
+                      >
+                        <Check size={11} />
+                        {isCurrentAlias ? "Active Alias" : "Use ($0)"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Controls: engine selector + optional styling tweak + Generate / Regenerate 3 versions */}
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              aria-label="Character casting engine"
+              value={activeEngine}
+              onChange={(e) => setCastingEngine(e.target.value)}
+              style={{ width: "auto", margin: 0, fontSize: "0.84rem" }}
+            >
+              <option value="z_image">Z-Image Turbo (Best for Humans · $0.01)</option>
+              <option value="gemini">Nano Banana (Best for Deities &amp; Sacred Art)</option>
+              <option value="openai">OpenAI GPT-Image (Direct OpenAI · No fal.ai)</option>
+            </select>
+            <input
+              value={tweakNotes}
+              onChange={(e) => setTweakNotes(e.target.value)}
+              placeholder="Optional look tweak (e.g. brighter kumkum tilak, rudraksha mala, saffron silk shawl, warm radiant smile)"
+              style={{ flex: 2, minWidth: "240px", margin: 0, fontSize: "0.84rem" }}
+            />
+            <input
+              value={extraTags}
+              onChange={(e) => setExtraTags(e.target.value)}
+              placeholder="Optional tags for library"
+              style={{ flex: 0.8, minWidth: "150px", margin: 0, fontSize: "0.84rem" }}
+            />
+            <Button
+              disabled={generate3.isPending}
+              onClick={() => generate3.mutate()}
+            >
+              {data.candidates.length > 0 ? <RefreshCw size={14} /> : <Sparkles size={14} />}
+              {generate3.isPending
+                ? "Generating 3 portraits (~8s)..."
+                : data.candidates.length > 0
+                  ? "Regenerate 3 more versions"
+                  : "Generate 3 character versions"}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  uploadReference.mutate(f);
+                  e.target.value = "";
+                }
+              }}
+            />
+            <Button
+              variant="ghost"
+              disabled={uploadReference.isPending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} />
+              {uploadReference.isPending ? "Uploading..." : "Upload reference image"}
+            </Button>
+            {data.candidates.length > 0 && (
+              <Button
+                variant="ghost"
+                disabled={clearCandidates.isPending}
+                onClick={() => clearCandidates.mutate()}
+              >
+                <Trash2 size={14} />
+                {clearCandidates.isPending ? "Clearing..." : "Clear generated images"}
+              </Button>
+            )}
+          </div>
+
+          {(generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error) && (
+            <small style={{ color: "#b71c1c" }}>
+              {String(
+                (generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error) instanceof Error
+                  ? (generate3.error || selectPortrait.error || uploadReference.error || extractStudioPortrait.error)?.message
+                  : "Action failed",
+              )}
+            </small>
+          )}
+
+          {/* 3 Side-by-Side Candidates */}
+          {casting.isPlaceholderData ? (
+            <div style={{ padding: "0.75rem", fontSize: "0.84rem", opacity: 0.72 }}>
+              Loading {activeChar} casting state…
+            </div>
+          ) : data.candidates.length > 0 && (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                gap: "0.75rem",
+              }}
+            >
+              {data.candidates.map((cand, idx) => (
+                <div
+                  key={cand.id}
+                  style={{
+                    padding: "0.5rem",
+                    borderRadius: "9px",
+                    background: cand.recommended ? "rgba(46, 125, 50, 0.06)" : "#fff",
+                    border: cand.recommended ? "2px solid #2e7d32" : "1px solid rgba(0,0,0,0.12)",
+                    display: "grid",
+                    gap: "0.45rem",
+                    alignContent: "start",
+                  }}
+                >
+                  {cand.recommended && (
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.3rem",
+                        background: "#2e7d32",
+                        color: "#fff",
+                        fontSize: "0.72rem",
+                        fontWeight: 600,
+                        padding: "0.2rem 0.5rem",
+                        borderRadius: "6px",
+                        width: "fit-content",
+                      }}
+                    >
+                      ★ AI Recommended (Most Authentic)
+                    </div>
+                  )}
+                  <AuthImg url={cand.preview_url} alt={cand.label} onClick={() => setZoomUrl(cand.preview_url)} />
+                  <div style={{ fontSize: "0.8rem", fontWeight: 600 }}>
+                    Version {idx + 1} · {cand.label}
+                  </div>
+                  {cand.recommended && cand.recommendation_reason && (
+                    <small style={{ fontSize: "0.74rem", lineHeight: 1.35, color: "#1b5e20" }}>
+                      {cand.recommendation_reason}
+                    </small>
+                  )}
+                  <Button
+                    disabled={selectPortrait.isPending}
+                    onClick={() => selectPortrait.mutate({ candidate_id: cand.id })}
+                  >
+                    <Check size={14} />
+                    {selectPortrait.isPending ? "Saving..." : "Select & Save to Library"}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {/* Character Voice Mapping (Lead vs Supporting — Distinct Auto-Assigned Voices) */}
+          {(charVoices.data?.characters?.length || 0) > 0 && (
+            <div
+              style={{
+                marginTop: "0.4rem",
+                padding: "0.7rem 0.85rem",
+                borderRadius: "10px",
+                background: "rgba(99, 102, 241, 0.05)",
+                border: "1px solid rgba(99, 102, 241, 0.2)",
+                display: "grid",
+                gap: "0.45rem",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.4rem" }}>
+                <strong style={{ fontSize: "0.84rem" }}>
+                  🎙️ Character Voice Mapping ({charVoices.data!.language.toUpperCase()} · Lead vs Supporting)
+                </strong>
+                <small style={{ opacity: 0.75, fontSize: "0.74rem" }}>
+                  Auto-assigned distinct voices by gender &amp; role — switch any character below
+                </small>
+              </div>
+              <div style={{ display: "grid", gap: "0.4rem" }}>
+                {charVoices.data!.characters.map((ch) => {
+                  const isLead = ch.billing === "lead";
+                  return (
+                    <div
+                      key={ch.name}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "0.6rem",
+                        flexWrap: "wrap",
+                        padding: "0.4rem 0.55rem",
+                        borderRadius: "8px",
+                        background: "#fff",
+                        border: "1px solid rgba(0,0,0,0.08)",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            textTransform: "uppercase",
+                            padding: "0.14rem 0.45rem",
+                            borderRadius: "999px",
+                            background: isLead ? "#fef3c7" : "#e5e7eb",
+                            color: isLead ? "#92400e" : "#374151",
+                          }}
+                        >
+                          {isLead ? "★ Lead" : ch.billing || "Supporting"}
+                        </span>
+                        <strong style={{ fontSize: "0.83rem" }}>{ch.name}</strong>
+                        <small style={{ opacity: 0.68, fontSize: "0.74rem" }}>
+                          ({ch.gender}{ch.role ? ` · ${ch.role}` : ""})
+                        </small>
+                      </div>
+                      <select
+                        value={ch.voice_id}
+                        disabled={saveCharVoice.isPending}
+                        onChange={(e) => {
+                          const picked = (charVoices.data?.voice_options || []).find((o) => o.id === e.target.value);
+                          if (picked) {
+                            saveCharVoice.mutate({ name: ch.name, opt: picked });
+                          }
+                        }}
+                        style={{ width: "auto", minWidth: "240px", fontSize: "0.8rem", padding: "0.28rem 0.45rem" }}
+                      >
+                        {(charVoices.data?.voice_options || []).map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.gender === "female" ? "♀ " : "♂ "}{opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Click-to-zoom full-size lightbox with Prev/Next navigation */}
+      {zoomUrl && (() => {
+        const castGallery: { url: string; label: string }[] = [];
+        const seen = new Set<string>();
+        const pushItem = (url?: string | null, label?: string) => {
+          if (!url || seen.has(url)) return;
+          seen.add(url);
+          castGallery.push({ url, label: label || "Character Preview" });
+        };
+        if (data.approved?.preview_url) {
+          pushItem(data.approved.preview_url, data.approved.title);
+        }
+        for (const cand of data.candidates || []) {
+          pushItem(cand.preview_url, cand.label);
+        }
+        for (const item of data.library_matches || []) {
+          pushItem(item.preview_url, item.title);
+        }
+        for (const actor of data.library_actors || []) {
+          pushItem(actor.preview_url, actor.actor_name);
+        }
+        return (
+          <CastingLightbox
+            items={castGallery}
+            activeUrl={zoomUrl}
+            onSelectUrl={(u) => setZoomUrl(u)}
+            onClose={() => setZoomUrl(null)}
+          />
         );
-  }
+      })()}
+    </div>
+  );
+}

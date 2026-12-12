@@ -1872,11 +1872,18 @@ function StageArtifacts({
   stage,
   songId,
   storyboardImages = [],
+  productionFormat = "",
 }: {
   stage: Stage;
   songId: string;
   storyboardImages?: Artifact[];
+  productionFormat?: string;
 }) {
+  const isDialogueFilm =
+    productionFormat === "movie_comedy_skit" ||
+    productionFormat === "movie_short_film" ||
+    productionFormat === "movie_short" ||
+    productionFormat.startsWith("webseries_");
   const cache = useQueryClient();
   const [selected, setSelected] = useState("");
   const [detailTab, setDetailTab] = useState<"artifacts" | "logs">("artifacts");
@@ -1888,12 +1895,12 @@ function StageArtifacts({
   const [smartClipExtend, setSmartClipExtend] = useState(false);
   const [finStoryOrder, setFinStoryOrder] = useState(false);
   const [finAiFoley, setFinAiFoley] = useState(true);
-  const [finBeatSync, setFinBeatSync] = useState(true);
-  const [finSpeedRamp, setFinSpeedRamp] = useState(true);
+  const [finBeatSync, setFinBeatSync] = useState(!isDialogueFilm);
+  const [finSpeedRamp, setFinSpeedRamp] = useState(!isDialogueFilm);
   const [finTitleCards, setFinTitleCards] = useState(false);
   const [finCinemaScope, setFinCinemaScope] = useState(false);
   const [finColorMatch, setFinColorMatch] = useState(true);
-  const [finImpactPhysics, setFinImpactPhysics] = useState(true);
+  const [finImpactPhysics, setFinImpactPhysics] = useState(!isDialogueFilm);
   const [finBurnSubs, setFinBurnSubs] = useState(false);
   const [finChapterLabels, setFinChapterLabels] = useState(false);
   const [imageEngine, setImageEngine] = useState<"auto" | "openai" | "gemini" | "gemini_pro" | "z_image">("gemini");
@@ -5333,6 +5340,14 @@ export default function SongWorkflow() {
                 key={`${songId}:${stage.key}`}
                 stage={stage}
                 songId={songId}
+                productionFormat={String(
+                  (
+                    graph.data.stages
+                      .find((s) => s.key === "song")
+                      ?.artifacts.find((a) => a.label === "User inputs")
+                      ?.data as Record<string, unknown> | undefined
+                  )?.production_format || "",
+                )}
                 storyboardImages={
                   graph.data.stages
                     .find((s) => s.key === "images")

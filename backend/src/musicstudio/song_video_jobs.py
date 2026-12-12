@@ -2065,9 +2065,28 @@ def render_motion(
             and (production_format or "").startswith(("movie_", "webseries_"))
             and tts_chapter_timings
         )
+        # For Short Films, Comedy Skits & Web Series, clamp final mux duration to the actual stitched
+        # video duration so we NEVER trail off into 4-5s of pure black screen when the Suno BGM bed is
+        # longer than the spoken dialogue scenes!
+        _eff_mux_dur = max(2.0, float(duration))
+        _is_dialogue_skit_mux = (production_format or "").strip().lower().startswith(("movie_", "webseries_"))
+        if _is_dialogue_skit_mux and chunk_ts_paths:
+            _chunks_dur_sum = 0.0
+            for _cp_ts in chunk_ts_paths:
+                try:
+                    _cd_out = subprocess.check_output(
+                        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(_cp_ts)],
+                        timeout=10,
+                    ).decode().strip()
+                    _chunks_dur_sum += float(_cd_out or 0.0)
+                except Exception:
+                    pass
+            if _chunks_dur_sum >= 2.0 and _chunks_dur_sum < _eff_mux_dur - 0.35:
+                _eff_mux_dur = round(_chunks_dur_sum, 3)
+
         # Always extend/loop the base BGM bed to match the FULL film duration so amix(duration=first)
         # NEVER cuts off actor dialogue or music early when clips are longer than the base MP3!
-        _dur_f_aud = max(2.0, float(duration))
+        _dur_f_aud = _eff_mux_dur
         af_filters = [
             f"[1:a:0]volume=0.0,apad=whole_dur={_dur_f_aud:.3f},atrim=0:{_dur_f_aud:.3f},asetpts=PTS-STARTPTS[aclean]"
             if _mute_narrator_bed
@@ -2084,15 +2103,16 @@ def render_motion(
                 f"[{bed_label}][{sub_in_idx}:a:0]amix=inputs=2:duration=first:dropout_transition=0:weights=1 0.42[asub]"
             )
             bed_label = "asub"
-        _aud_fade_st = round(max(0.5, float(duration) - 2.4), 2)
+        _aud_fade_d = 1.2 if _is_dialogue_skit_mux else 2.4
+        _aud_fade_st = round(max(0.5, _eff_mux_dur - _aud_fade_d), 2)
         if dlg_in_idx is not None:
             af_filters.append(
                 f"[{dlg_in_idx}:a:0]asplit=2[dlg_sc][dlg_mix];"
                 f"[{bed_label}][dlg_sc]sidechaincompress=threshold=0.025:ratio=6:attack=40:release=320[aducked];"
-                f"[aducked][dlg_mix]amix=inputs=2:duration=first:dropout_transition=0:weights=1 1.15,afade=t=out:st={_aud_fade_st:.2f}:d=2.4,alimiter=limit=0.96[aout]"
+                f"[aducked][dlg_mix]amix=inputs=2:duration=first:dropout_transition=0:weights=1 1.15,afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},alimiter=limit=0.96[aout]"
             )
         else:
-            af_filters.append(f"[{bed_label}]afade=t=out:st={_aud_fade_st:.2f}:d=2.4,alimiter=limit=0.96[aout]")
+            af_filters.append(f"[{bed_label}]afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},alimiter=limit=0.96[aout]")
 
         _srt_sig = (
             _hashlib.sha256(generated_srt_path.read_bytes()).hexdigest()[:10]
@@ -2130,7 +2150,7 @@ def render_motion(
                     "-filter_complex", ";".join(af_filters),
                     "-map", "[vsub]",
                     "-map", "[aout]",
-                    "-t", str(duration),
+                    "-t", str(_eff_mux_dur),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
                     "-pix_fmt", "yuv420p", "-threads", "4",
                     "-bsf:v", "h264_metadata=video_full_range_flag=0",
@@ -2143,7 +2163,7 @@ def render_motion(
                     "-filter_complex", ";".join(af_filters),
                     "-map", "0:v:0",
                     "-map", "[aout]",
-                    "-t", str(duration),
+                    "-t", str(_eff_mux_dur),
                     "-c:v", "copy",
                     "-bsf:v", "h264_metadata=video_full_range_flag=0",
                     "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2",
@@ -4448,7 +4468,7 @@ def song_video_job(identifier, attempt):
                         _asm_paths = _sliced_paths
                         _asm_timeline = _sliced_tl
                 _pf_asm_low = str(opts.get("production_format") or plan_sel.get("production_format") or "").strip().lower()
-                _is_comedy_or_dialogue_asm = _pf_asm_low in {"movie_comedy_skit", "movie_short_film"} or _pf_asm_low.startswith("webseries_")
+                _is_comedy_or_dialogue_asm = _pf_asm_low in {"movie_comedy_skit", "movie_short_film", "movie_short"} or _pf_asm_low.startswith("webseries_")
                 render_motion(
                     _asm_paths,
                     audio,
@@ -4467,7 +4487,7 @@ def song_video_job(identifier, attempt):
                     tts_chapter_timings=_tts_timings if isinstance(_tts_timings, list) else None,
                     production_format=str(opts.get("production_format") or plan_sel.get("production_format") or ""),
                     cinemascope_239=bool(_fin.get("cinemascope_239", False)),
-                    enable_beat_sync=bool(_fin.get("beat_sync", True)),
+                    enable_beat_sync=(False if _is_comedy_or_dialogue_asm else bool(_fin.get("beat_sync", True))),
                     enable_speed_ramp=(False if (_is_concert_asm or _is_comedy_or_dialogue_asm) else bool(_fin.get("speed_ramp", True))),
                     enable_ai_foley=(False if _is_concert_asm else bool(_fin.get("ai_foley", True))),
                     fal_key=_fal_key_asm,
@@ -4482,7 +4502,7 @@ def song_video_job(identifier, attempt):
                     character_voices=(plan_row.checkpoint or {}).get("character_voices") if (plan_row and isinstance(plan_row.checkpoint, dict)) else None,
                     enable_color_match=bool(_fin.get("color_match", True)),
                     story_order_forward=bool(_fin.get("story_order_forward", False)),
-                    enable_impact_physics=bool(_fin.get("impact_physics", True)),
+                    enable_impact_physics=(False if _is_comedy_or_dialogue_asm else bool(_fin.get("impact_physics", True))),
                     burn_subtitles=bool(_fin.get("burn_subtitles", False)),
                     subtitles_out_path=_srt_out,
                     script_text=_script_text_asm,
@@ -4521,7 +4541,8 @@ def song_video_job(identifier, attempt):
                 )
                 _loop_video_with_audio(cycle_target, looped_audio, main_video, final_duration)
             _pf_run = str(opts.get("production_format") or plan_sel.get("production_format") or "").strip().lower()
-            _is_short_film_run = _pf_run.startswith(("movie_", "webseries_"))
+            # Short comedy skits open directly on Frame 1 (no 9.5s WGM logo intro drop-off!)
+            _is_short_film_run = _pf_run.startswith(("movie_", "webseries_")) and _pf_run != "movie_comedy_skit"
             _prepended_sec = 0.0
             if is_motion and _is_short_film_run:
                 _on_asm_step("wgm_intro", "WGM Studios 4K Intro & Title Frame", "running", f"Prepending WGM Studios 4K Intro + Title Frame ('{_film_title_for_card}')...")
