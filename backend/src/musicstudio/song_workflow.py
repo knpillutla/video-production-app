@@ -346,6 +346,26 @@ def workflow_data(song_id, db, access):
                     "shot_count": len(_l3_shots_aud),
                     "edl_cut_count": len(_l3_edl_aud),
                     "camera_breakdown": _cam_counts,
+                    "cost_estimate": {
+                        "master_images_count": len(_l3_shots_aud),
+                        "master_images_est_usd": round(len(_l3_shots_aud) * 0.04, 2),
+                        "master_omni_clips_count": len(_l3_shots_aud),
+                        "master_omni_clips_est_usd": round(
+                            sum(float((_sh_c.get("clip_duration_seconds") or _sh_c.get("duration_sec") or 5.0)) for _sh_c in _l3_shots_aud if isinstance(_sh_c, dict)) * 0.07,
+                            2,
+                        ),
+                        "local_choreography_cuts_count": len(_l3_edl_aud),
+                        "local_choreography_est_usd": 0.0,
+                        "kling_lipsync_cuts_count": sum(
+                            1 for _ec in _l3_edl_aud if isinstance(_ec, dict) and (_ec.get("needs_lipsync") or _ec.get("camera_type") == "vocal_closeup")
+                        ),
+                        "kling_lipsync_est_usd": round(
+                            sum(
+                                1 for _ec in _l3_edl_aud if isinstance(_ec, dict) and (_ec.get("needs_lipsync") or _ec.get("camera_type") == "vocal_closeup")
+                            ) * 0.014,
+                            3,
+                        ),
+                    },
                     "is_stale": _is_stale_l3,
                     "step_duration_seconds": _l3_dur_s,
                     "estimated_max_seconds": _l3_est_s,
@@ -504,6 +524,18 @@ def workflow_data(song_id, db, access):
                 or (_tl_pic.get("pacing_zone") or "").replace("_", " ").title()
                 or f"Scene {picture.position + 1}"
             )
+            _prompts_list_wf = row.payload.get("prompts") or []
+            _l3_ci_wf = (_plan_cp.get("concert_instrument_timeline") if isinstance(_plan_cp, dict) else None) or []
+            _pic_prompt = (
+                _prompts_list_wf[picture.position]
+                if picture.position < len(_prompts_list_wf)
+                else (
+                    str(_l3_ci_wf[picture.position].get("image_prompt") or "")
+                    if (picture.position < len(_l3_ci_wf) and isinstance(_l3_ci_wf[picture.position], dict))
+                    else ""
+                )
+            )
+            _eff_img_cnt_wf = max(int(row.payload["options"]["image_count"]), len(pictures), len(_l3_ci_wf) if _l3_ci_wf else 0)
             ready_images += bool(
                 asset(
                     "images",
@@ -513,11 +545,11 @@ def workflow_data(song_id, db, access):
                     {
                         "song_video_id": str(row.id),
                         "image_number": picture.position + 1,
-                        "image_count": row.payload["options"]["image_count"],
+                        "image_count": _eff_img_cnt_wf,
                         "scene_label": _scene_lbl,
                         "pacing_zone": str(_tl_pic.get("pacing_zone") or ""),
                         "mood": row.payload["options"]["mood"],
-                        "prompt": row.payload["prompts"][picture.position],
+                        "prompt": _pic_prompt,
                         "seconds_on_screen": row.payload["seconds_per_image"],
                         "step_duration_seconds": _pic_dur,
                         "estimated_max_seconds": 25,
@@ -542,7 +574,7 @@ def workflow_data(song_id, db, access):
                     delete_url=f"/song-videos/{row.id}/images/{picture.position}",
                 )
             )
-        if ready_images == row.payload["options"]["image_count"]:
+        if ready_images >= row.payload["options"]["image_count"]:
             stages["images"]["complete"] = True
         clips = list(
             db.scalars(
@@ -622,12 +654,96 @@ def workflow_data(song_id, db, access):
                         delete_url=f"/song-videos/{row.id}/clips/{clip.position}",
                     )
                 )
+        # Expose live 2-step Post-Processing Pipeline Logs: Step 1 (Local Camera Choreography $0) + Step 2 (Kling LipSync)
+        _pp_steps_wf = (row.checkpoint or {}).get("post_processing_steps")
+        if isinstance(_pp_steps_wf, list) and _pp_steps_wf:
+            stages["lipsync"]["pipeline_steps"] = _pp_steps_wf
+        else:
+            _choreo_log_wf = (row.checkpoint or {}).get("choreo_pipeline_log")
+            if isinstance(_choreo_log_wf, dict):
+                _cl_st = str(_choreo_log_wf.get("status") or "completed")
+                _cl_tot = int(_choreo_log_wf.get("total_cuts") or 0)
+                _cl_ls = int(_choreo_log_wf.get("lipsync_done") if _cl_st == "completed" else (_choreo_log_wf.get("lipsync_planned") or 0))
+                _cl_ls_usd = round(_cl_ls * 0.014, 2)
+                stages["lipsync"]["pipeline_steps"] = [
+                    {
+                        "step": 1,
+                        "key": "camera_choreography",
+                        "label": f"Local Camera Choreography ({_cl_tot} Broadcast Cuts · $0.00)",
+                        "status": "completed" if _cl_st == "completed" else _cl_st,
+                        "model": "FFmpeg 2560x1440 ($0.00)",
+                        "started_at": _choreo_log_wf.get("started_at"),
+                        "finished_at": _choreo_log_wf.get("finished_at"),
+                        "duration_seconds": _choreo_log_wf.get("duration_seconds"),
+                        "estimated_max_seconds": max(25, _cl_tot * 7),
+                        "summary": str(_choreo_log_wf.get("detail") or f"Rendered {_cl_tot} local broadcast cuts ($0.00)."),
+                        "error": "",
+                    },
+                    {
+                        "step": 2,
+                        "key": "kling_lipsync",
+                        "label": f"Kling LipSync ({_cl_ls} Vocal Close-Ups · ~${_cl_ls_usd:.2f})",
+                        "status": "completed" if (_cl_st == "completed" and _cl_ls > 0) else ("failed" if _cl_st == "completed" else "pending"),
+                        "model": "fal-ai/kling-video/lipsync/audio-to-video",
+                        "started_at": None,
+                        "finished_at": _choreo_log_wf.get("finished_at"),
+                        "duration_seconds": 0.0 if _cl_st == "completed" else None,
+                        "estimated_max_seconds": max(20, max(1, _cl_ls) * 22),
+                        "summary": f"Lip-synced {_cl_ls} vocal close-ups (~${_cl_ls_usd:.2f})." if _cl_ls > 0 else "Re-run Post-Processing to execute Kling LipSync.",
+                        "error": "" if _cl_ls > 0 else ("0 vocal cuts lip-synced in prior run — click Re-run Post-Processing." if _cl_st == "completed" else ""),
+                    },
+                ]
+        # Expose Post-Processing Choreographed Broadcast Cuts (Concerts) in the dedicated Post-Processing stage
+        _choreo_cuts_wf = (row.checkpoint or {}).get("choreographed_cuts")
+        if isinstance(_choreo_cuts_wf, list) and _choreo_cuts_wf:
+            for _cc_wf in _choreo_cuts_wf:
+                if not isinstance(_cc_wf, dict) or not _cc_wf.get("asset_id"):
+                    continue
+                try:
+                    _cc_aid_wf = uuid.UUID(str(_cc_wf["asset_id"]))
+                except Exception:
+                    continue
+                _cc_idx = int(_cc_wf.get("cut_index") or 0) + 1
+                _cc_ls = " · Lip-Synced" if _cc_wf.get("lipsynced") else ""
+                _cc_mv = str(_cc_wf.get("camera_move") or "cut").replace("_", " ")
+                _cc_st = float(_cc_wf.get("start_sec") or 0.0)
+                _cc_en = float(_cc_wf.get("end_sec") or 0.0)
+                asset(
+                    "lipsync",
+                    _cc_aid_wf,
+                    f"Broadcast Cut {_cc_idx} ({_cc_st:.1f}s–{_cc_en:.1f}s · {_cc_mv}{_cc_ls})",
+                    "generated",
+                    {
+                        "song_video_id": str(row.id),
+                        "is_choreographed_cut": True,
+                        "cut_index": int(_cc_wf.get("cut_index") or 0),
+                        "source_camera_index": int(_cc_wf.get("camera_index") or 0),
+                        "camera_type": str(_cc_wf.get("camera_type") or ""),
+                        "camera_move": str(_cc_wf.get("camera_move") or ""),
+                        "act_grade": str(_cc_wf.get("act_grade") or ""),
+                        "lip_sync": bool(_cc_wf.get("lipsynced")),
+                        "lipsync_status": str(_cc_wf.get("lipsync_status") or ("done" if _cc_wf.get("lipsynced") else "")),
+                        "musical_moment": str(_cc_wf.get("musical_moment") or ""),
+                        "step_model": "Camera Choreography ($0)" + (" + Kling LipSync" if _cc_wf.get("lipsynced") else ""),
+                    },
+                    delete_url=f"/song-videos/{row.id}/choreo-cuts/{int(_cc_wf.get('cut_index') or 0)}",
+                )
         clip_models_map = (row.checkpoint or {}).get("clip_models") or {}
         planned_shots_meta: list[dict] = []
-        for pos_p in range(len(timeline_list)):
-            sh_p = timeline_list[pos_p] if isinstance(timeline_list[pos_p], dict) else {}
+        _l3_ci_vid_wf = (_plan_cp.get("concert_instrument_timeline") if isinstance(_plan_cp, dict) else None) or []
+        _total_planned_shots = max(len(timeline_list), len(pictures))
+        for pos_p in range(_total_planned_shots):
+            sh_p = (
+                timeline_list[pos_p]
+                if (pos_p < len(timeline_list) and isinstance(timeline_list[pos_p], dict))
+                else (
+                    _l3_ci_vid_wf[pos_p]
+                    if (pos_p < len(_l3_ci_vid_wf) and isinstance(_l3_ci_vid_wf[pos_p], dict))
+                    else {}
+                )
+            )
             pm_model = str(clip_models_map.get(str(pos_p)) or sh_p.get("fal_model") or "fal-ai/kling-video/v2.5-turbo/pro/image-to-video")
-            pm_dur = int(sh_p.get("clip_duration_seconds") or round(float(sh_p.get("duration_seconds") or 5.0)))
+            pm_dur = int(sh_p.get("clip_duration_seconds") or round(float(sh_p.get("duration_seconds") or sh_p.get("duration_sec") or 5.0)))
             planned_shots_meta.append(
                 {
                     "position": pos_p,
@@ -647,7 +763,12 @@ def workflow_data(song_id, db, access):
             )
         if planned_shots_meta:
             stages["video"]["planned_shots"] = planned_shots_meta
-        img_target = row.payload["options"]["image_count"]
+        _mc_edl_plan_wf = (_plan_cp.get("multicam_broadcast_edl") if isinstance(_plan_cp, dict) else None) or []
+        if isinstance(_mc_edl_plan_wf, list) and _mc_edl_plan_wf:
+            stages["lipsync"]["label"] = "Post-Processing (Camera Cuts & Lip-Sync)"
+            stages["lipsync"]["skipped"] = False
+            stages["lipsync"]["planned_choreo_cuts"] = _mc_edl_plan_wf
+        img_target = max(int(row.payload["options"]["image_count"]), len(pictures))
         is_motion = (row.payload["options"].get("video_type", "still") != "still") or bool(_cp_row.get("upgraded_to_motion"))
         if ready_images < img_target:
             img_rec = info(
@@ -697,7 +818,22 @@ def workflow_data(song_id, db, access):
                     vid_rec["retry_url"] = f"/song-videos/{row.id}/resume"
                     vid_rec["retry_body"] = {}
 
-            if not ls_positions:
+            _has_concert_pp = bool(stages["lipsync"].get("planned_choreo_cuts"))
+            _pp_running_now = isinstance(_pp_steps_wf, list) and any(
+                isinstance(_ps, dict) and str(_ps.get("status") or "").lower() == "running"
+                for _ps in _pp_steps_wf
+            )
+            _pp_cuts_saved = (row.checkpoint or {}).get("choreographed_cuts")
+            _pp_cuts_n = len(_pp_cuts_saved) if isinstance(_pp_cuts_saved, list) else 0
+            _pp_planned_n = len(stages["lipsync"].get("planned_choreo_cuts") or [])
+            _pp_cuts_done = (not _pp_running_now) and _pp_cuts_n >= max(4, _pp_planned_n)
+            if _has_concert_pp:
+                if _pp_running_now:
+                    stages["lipsync"]["status"] = "running"
+                    stages["lipsync"]["complete"] = False
+                elif _pp_cuts_done:
+                    stages["lipsync"]["complete"] = True
+            elif not ls_positions:
                 if stages["video"]["complete"]:
                     stages["lipsync"]["complete"] = True
             elif ready_ls_clips >= len(ls_positions) and not ls_in_flight:
@@ -1006,6 +1142,18 @@ def workflow_data(song_id, db, access):
                         },
                         f"/songs/{song.id}",
                     )
+            _vt_aid_str = (row.checkpoint or {}).get("viral_thumbnail_asset_id")
+            if _vt_aid_str:
+                try:
+                    asset(
+                        "youtube",
+                        uuid.UUID(str(_vt_aid_str)),
+                        "Viral Concert YouTube Thumbnail (1280×720 · $0)",
+                        "ready",
+                        {"aspect_ratio": "16:9", "song_video_id": str(row.id)},
+                    )
+                except Exception:
+                    pass
             yt_pkg = (row.checkpoint or {}).get("youtube_package") or {}
             if yt_pkg.get("primary_title"):
                 # Build direct download/upload choices (4K Master + optional Extended Broadcast + optional Short)
@@ -1060,6 +1208,18 @@ def workflow_data(song_id, db, access):
                 )
                 stages["youtube"]["complete"] = True
             yt_short_meta = (row.checkpoint or {}).get("youtube_short") or {}
+            _vt_aid_str = (row.checkpoint or {}).get("viral_thumbnail_asset_id")
+            if _vt_aid_str:
+                try:
+                    asset(
+                        "youtube",
+                        uuid.UUID(str(_vt_aid_str)),
+                        "Viral Concert YouTube Thumbnail (1280×720 · $0)",
+                        "ready",
+                        {"aspect_ratio": "16:9", "song_video_id": str(row.id)},
+                    )
+                except Exception:
+                    pass
             if yt_short_meta:
                 sd = int(yt_short_meta.get("duration_seconds") or 28)
                 if yt_short_meta.get("asset_id"):
@@ -1072,6 +1232,7 @@ def workflow_data(song_id, db, access):
                             "duration_seconds": sd,
                             "start_seconds": yt_short_meta.get("start_seconds"),
                             "aspect_ratio": "9:16",
+                            "is_native_short": bool(yt_short_meta.get("is_native_short")),
                             "song_video_id": str(row.id),
                         },
                         delete_url=f"/song-videos/{row.id}/renders/{yt_short_meta['asset_id']}",
@@ -1299,7 +1460,7 @@ def workflow_data(song_id, db, access):
         stages["audio"]["skipped"] = True
     if not uses_tts_narration and not stages["tts"]["complete"] and not stages["tts"]["artifacts"]:
         stages["tts"]["skipped"] = True
-    if sel_meta.get("enable_lip_sync") is False and not stages["lipsync"]["complete"]:
+    if sel_meta.get("enable_lip_sync") is False and not stages["lipsync"]["complete"] and not stages["lipsync"].get("planned_choreo_cuts"):
         stages["lipsync"]["skipped"] = True
     if sel_meta.get("video_type") == "still" and str(sel_meta.get("production_format") or "").strip().lower() != "concert" and not stages["video"]["complete"]:
         stages["video"]["skipped"] = True
@@ -1335,10 +1496,15 @@ def workflow_data(song_id, db, access):
                     if _st in {"running", "queued", "generating", "rendering", "sent", "submitted", "pending", "polling", "processing", "uploading"}
                     else "pending"
                 )
-                _det = _art.get("details") if isinstance(_art.get("details"), dict) else {}
+                _det = (
+                    _art.get("data")
+                    if isinstance(_art.get("data"), dict)
+                    else (_art.get("details") if isinstance(_art.get("details"), dict) else {})
+                )
                 _err = str(_det.get("error") or "")
                 _sum = str(
-                    _det.get("brief")
+                    _det.get("detail")
+                    or _det.get("brief")
                     or _det.get("prompt")
                     or _det.get("note")
                     or _art.get("kind")
@@ -1796,6 +1962,9 @@ def _run_audio_directed_layer3_for_song(
                     narrative_structure=_ns_l3,
                     visual_bible=_vb_l3,
                     venue_setting=_vs_l3,
+                    start_scene=str(sel.get("concert_start_scene") or "auto"),
+                    climax_scene=str(sel.get("concert_climax_scene") or "auto"),
+                    concert_style=str(sel.get("concert_style") or "live_band"),
                 )
             else:
                 _l3_res = direct_music_video_from_audio(
@@ -1824,6 +1993,7 @@ def _run_audio_directed_layer3_for_song(
                 _cp_mv["concert_instrument_timeline"] = _shots_l3
                 if _is_multicam_l3 and isinstance(_l3_res.get("edl"), list):
                     _cp_mv["multicam_broadcast_edl"] = _l3_res["edl"]
+                    _cp_mv["multicam_script_logged_at"] = datetime.now(timezone.utc).isoformat()
                 else:
                     _cp_mv.pop("multicam_broadcast_edl", None)
                 # NOTE: creative_plans.effective is frozen by PG trigger `freeze_creative_plan` once started!
@@ -2474,15 +2644,20 @@ def run_workflow_stage(
                 db.commit()
             if motion_engine is not None or keyframe_chain is not None:
                 cp_v = dict(latest_sv_vid.checkpoint or {})
-                if motion_engine is not None and motion_engine in {"auto", "omni12", "hybrid", "veo31", "kling25"}:
+                if motion_engine is not None and motion_engine in {"auto", "local_vastai", "ltx25", "omni12", "hybrid", "veo31", "kling25"}:
                     cp_v["motion_engine_override"] = motion_engine
                     # Prune stale pending tasks from a different provider when switching motion engines
                     existing_mt = dict(cp_v.get("motion_tasks") or {})
                     if existing_mt:
-                        if motion_engine in {"kling25", "veo31", "hybrid"}:
+                        if motion_engine in {"local_vastai", "ltx25"}:
                             existing_mt = {
                                 k: v for k, v in existing_mt.items()
-                                if not (isinstance(v, dict) and (v.get("provider") == "gemini_omni" or v.get("model") == "gemini-omni-1.2-flash"))
+                                if isinstance(v, dict) and (v.get("provider") == "local_vastai" or v.get("model") == "local-vastai/ltx2.5")
+                            }
+                        elif motion_engine in {"kling25", "veo31", "hybrid"}:
+                            existing_mt = {
+                                k: v for k, v in existing_mt.items()
+                                if not (isinstance(v, dict) and (v.get("provider") in {"gemini_omni", "local_vastai"} or v.get("model") in {"gemini-omni-1.2-flash", "local-vastai/ltx2.5"}))
                             }
                             cp_v.pop("omni_retries", None)
                         elif motion_engine == "omni12":
@@ -2495,13 +2670,14 @@ def run_workflow_stage(
                     cp_v["keyframe_chain_enabled"] = bool(keyframe_chain)
                 latest_sv_vid.checkpoint = cp_v
                 db.commit()
-            if latest_sv_vid.status in {"failed", "needs_reconciliation", "reconciled"}:
+            if latest_sv_vid.status in {"failed", "needs_reconciliation", "reconciled", "stopped"}:
                 return resume_song_video(latest_sv_vid.id, db, access)
             if latest_sv_vid.status == "storyboard_review":
                 if not (latest_sv_vid.motion or {}).get("provider"):
                     plan_motion(latest_sv_vid.id, MotionPlanInput(), db, access)
                 if (latest_sv_vid.motion or {}).get("approved"):
                     # Already approved earlier (e.g. after worker restart) — re-queue cleanly on render-worker!
+                    from datetime import datetime, timezone
                     latest_sv_vid.checkpoint = {**(latest_sv_vid.checkpoint or {}), "stage": "motion", "upgraded_to_motion": True}
                     latest_sv_vid.status = "approved"
                     from musicstudio.models import Job as _VidJob
@@ -2509,8 +2685,10 @@ def run_workflow_stage(
                     if _j_vid:
                         _j_vid.status = "queued"
                         _j_vid.queue = "render"
+                        _j_vid.attempts = 0
                         _j_vid.error = None
                         _j_vid.lease_until = None
+                        _j_vid.next_dispatch_at = datetime.now(timezone.utc)
                     db.commit()
                     return {"id": str(latest_sv_vid.id), "status": "approved"}
                 return approve_motion(
@@ -2536,11 +2714,16 @@ def run_workflow_stage(
             )
             if not latest_sv_vid:
                 raise HTTPException(409, "Run Images and Video Clips first before Lip-Sync.")
-            if latest_sv_vid.status == "clips_review":
+            if latest_sv_vid.status in {"clips_review", "ready", "failed", "needs_reconciliation", "reconciled"}:
                 from datetime import datetime, timezone
                 from musicstudio.models import Job
 
-                latest_sv_vid.checkpoint = {**(latest_sv_vid.checkpoint or {}), "lipsync_approved": True}
+                _cp_pp = dict(latest_sv_vid.checkpoint or {})
+                _cp_pp["lipsync_approved"] = True
+                _cp_pp["post_processing_approved"] = True
+                _cp_pp["assemble_approved"] = False
+                _cp_pp.pop("choreographed_master_sig", None)
+                latest_sv_vid.checkpoint = _cp_pp
                 latest_sv_vid.status = "generating"
                 latest_sv_vid.error = None
                 job = db.get(Job, latest_sv_vid.id)
@@ -2551,11 +2734,7 @@ def run_workflow_stage(
                     job.lease_until = None
                     job.next_dispatch_at = datetime.now(timezone.utc)
                 db.commit()
-                return {"status": "generating", "message": "Started close-up lip-sync step"}
-            if latest_sv_vid.status in {"failed", "needs_reconciliation", "reconciled"}:
-                latest_sv_vid.checkpoint = {**(latest_sv_vid.checkpoint or {}), "lipsync_approved": True}
-                db.commit()
-                return resume_song_video(latest_sv_vid.id, db, access)
+                return {"status": "generating", "message": "Started Post-Processing (Camera Cuts & Kling LipSync)"}
             if latest_sv_vid.status in {"approved", "generating", "rendering"}:
                 return {"status": latest_sv_vid.status, "message": "Lip-sync step is already in progress"}
             if latest_sv_vid.status == "storyboard_review":
@@ -2744,14 +2923,21 @@ def run_workflow_stage(
             )
             if not channel:
                 raise HTTPException(404, "Selected YouTube channel is not connected.")
-            vk = (video_kind or "long").strip().lower()
+            cp_cur = dict(latest_sv_up.checkpoint or {})
+            plan_sel_up_chk = (plan.selection or {}) if plan and isinstance(plan.selection, dict) else {}
+            _is_short_delivery = (
+                str(plan_sel_up_chk.get("delivery_format") or cp_cur.get("delivery_format") or "long").strip().lower() == "short"
+                or bool((cp_cur.get("youtube_short") or {}).get("is_native_short"))
+            )
+            vk = (video_kind or ("short" if _is_short_delivery else "long")).strip().lower()
+            if _is_short_delivery and vk == "long":
+                vk = "short"
             if vk not in {"long", "broadcast", "short"} and not vk.startswith("lang_"):
                 raise HTTPException(422, "video_kind must be long, broadcast, short, or lang_<code >")
             priv = (privacy or "private").strip().lower()
             if priv not in {"private", "unlisted", "public"}:
                 priv = "private"
-            cp_cur = dict(latest_sv_up.checkpoint or {})
-            if vk == "short" and not (cp_cur.get("youtube_short") or {}).get("asset_id"):
+            if vk == "short" and not (cp_cur.get("youtube_short") or {}).get("asset_id") and not (_is_short_delivery and latest_sv_up.video_asset_id):
                 raise HTTPException(409, "Create the 9:16 YouTube Short first before uploading it.")
             if vk == "broadcast" and not (cp_cur.get("extended_broadcast") or {}).get("asset_id"):
                 raise HTTPException(409, "Build an Extended Broadcast first before uploading it.")
@@ -4853,32 +5039,74 @@ def generate_concert_stage_hero(
         except Exception:
             venue_desc = "Open-air live concert stage with authentic concert lighting and a cheering crowd in front of the stage."
     _eff_sh = plan.effective if isinstance(plan.effective, dict) else {}
-    _song_theme_sh = str(_eff_sh.get("chosen_story_theme") or "").strip()[:160]
-    _beats_style_sh = str(_eff_sh.get("music_brief") or "").strip()[:220]
-    # Do NOT pass the literal song title or raw lyrics text into the image prompt,
-    # otherwise Nano Banana paints the title words onto the concert LED screen!
+    _strip_terms_sh = [
+        t for t in [
+            band_name,
+            str(cp.get("band_name") or "").strip(),
+            str(_eff_sh.get("band_name") or "").strip(),
+            str(song.title or "").strip(),
+        ]
+        if t and len(t) >= 3
+    ]
+    def _strip_proper_nouns_sh(txt: str) -> str:
+        import re as _re_sh
+        s = txt
+        for _term_sh in sorted(set(_strip_terms_sh), key=len, reverse=True):
+            s = _re_sh.sub(_re_sh.escape(_term_sh), "the live band", s, flags=_re_sh.IGNORECASE)
+        return s
+    venue_desc = _strip_proper_nouns_sh(venue_desc)
+    _song_theme_sh = _strip_proper_nouns_sh(str(_eff_sh.get("chosen_story_theme") or "").strip()[:140])
+    _beats_style_sh = _strip_proper_nouns_sh(str(_eff_sh.get("music_brief") or "").strip()[:180])
+    # Never pass the band name, song title, or raw lyrics into the Stage Hero prompt,
+    # otherwise Nano Banana paints those exact words onto the concert LED screen!
     _wardrobe_context_parts = [p for p in [
         f"Culture: {age_cult}" if age_cult else "",
         f"Song Vibe & Theme: {_song_theme_sh}" if _song_theme_sh else "",
         f"Beats & Musical Style: {_beats_style_sh}" if _beats_style_sh else "",
-        f"Environment/Venue: {venue_desc[:240]}" if venue_desc else "",
+        f"Environment/Venue: {venue_desc[:220]}" if venue_desc else "",
     ] if p]
     _wardrobe_synthesis = " | ".join(_wardrobe_context_parts)
 
+    # Auto-detect Male + Female Duet from Audio-Directed Shot Plan or song lyrics so BOTH vocalists get microphones!
+    _duet_names_sh: list[str] = []
+    _tl_sh = cp.get("concert_instrument_timeline") if isinstance(cp.get("concert_instrument_timeline"), list) else []
+    for _tc_sh in _tl_sh:
+        if isinstance(_tc_sh, dict) and str(_tc_sh.get("camera_type") or "").strip().lower() == "vocal_closeup":
+            for _fn_sh in (_tc_sh.get("featured_members") or []):
+                _fn_clean = str(_fn_sh or "").strip()
+                if _fn_clean and _fn_clean not in _duet_names_sh:
+                    _duet_names_sh.append(_fn_clean)
+    _lyr_sh_txt = str(_eff_sh.get("song_lyrics") or "").lower()
+    _has_duet_lyrics = ("female" in _lyr_sh_txt and "male" in _lyr_sh_txt) or ("duet" in _lyr_sh_txt) or ("duo:" in _lyr_sh_txt)
+    if len(_duet_names_sh) >= 2:
+        _duet_mic_rule = (
+            f"DUET VOCALISTS MICROPHONE RULE: BOTH {_duet_names_sh[0]} AND {_duet_names_sh[1]} are singing this duet live — "
+            f"BOTH of them MUST have visible microphones (handheld microphone or boom mic stand positioned right in front of them) while performing! "
+        )
+    elif _has_duet_lyrics and len(member_uris) >= 2:
+        _duet_mic_rule = (
+            "DUET VOCALISTS MICROPHONE RULE: This is a Male + Female DUET performance — "
+            "BOTH the male lead singer AND a female co-singer MUST have visible microphones (handheld microphone or boom mic stand right in front of them) while singing! "
+        )
+    else:
+        _duet_mic_rule = ""
+
     prompt = (
         f"SINGLE CLEAN FULL-BLEED 16:9 WIDE LIVE CONCERT STAGE HERO PHOTOGRAPH of the {age_cult} live music band performing together on stage. "
-        f"BAND MEMBERS (EXACT COUNT: {len(member_uris)} musicians — depict ONLY ONE instance of each person, standing naturally on the stage floor with both feet planted or seated naturally at drums/keyboard, NO jumping): "
+        f"BAND MEMBERS (EXACT COUNT: {len(member_uris)} musicians — depict ONLY ONE instance of each person, standing naturally on the stage floor with both feet planted or seated naturally at their instrument, NO jumping! STRICTLY ZERO extra uncast background drummers, drum kits, or extra musicians behind the band!): "
         f"{'; '.join(ref_lines)}. "
+        f"{_duet_mic_rule}"
         f"MANDATORY COSTUME CHANGE RULE (CULTURE + SONG + LYRICS + BEATS + ENVIRONMENT): "
         f"COMPLETELY REPLACE the clothes shown in Ref 1..{len(member_uris)} — DO NOT reuse the plain casting t-shirts, jackets, colors, or outfits from Ref 1..{len(member_uris)}! "
         f"Use Ref 1..{len(member_uris)} STRICTLY for each musician's EXACT face, hairstyle, build, and signature instrument. "
         f"Dress ALL {len(member_uris)} band members in BRAND-NEW, VIVID, HIGH-BUDGET CONCERT STAGE OUTFITS synthesized from ALL FIVE pillars together ({_wardrobe_synthesis}) — distinct rich colors & silhouettes completely different from Ref 1..{len(member_uris)}, strictly gender-appropriate (male musicians wear ONLY menswear, female musicians wear ONLY womenswear). "
         f"CONCERT VENUE, TIME OF DAY & ENVIRONMENT (FOLLOW THIS EXACT SETTING — DO NOT default to a dark indoor neon arena unless specified here!): {venue_desc} "
         f"PHYSICAL GRAVITY & INSTRUMENT SUPPORT RULE: Every keyboard, synthesizer, and DJ deck MUST rest solidly on a sturdy matte-black metal X-stand or DJ booth table with visible legs planted firmly on the stage floor — NEVER floating or hanging in mid-air! Every carried dhol, percussion drum, or guitar MUST hang from a visible thick shoulder strap or rest on a solid floor stand — NEVER floating in air! "
-        f"STRICTLY NO readable text, NO letters, NO words on any LED wall, backdrop, banner, or signage, and ZERO brand logos on any equipment (pure unbranded matte-black gear)! "
+        f"BACKDROP & ZERO-TEXT RULE: Behind the band, show ONLY pure abstract glowing geometric light beams, volumetric haze, and bokeh spotlights (NO giant text screen, NO banner, NO signboard!). STRICTLY ZERO readable text, ZERO letters, ZERO words anywhere in the frame, and ZERO brand logos on any amplifier or gear (pure unbranded matte-black equipment)! "
         f"{'DIRECTOR TWEAK: ' + tweak_txt + '. ' if tweak_txt else ''}"
         f"STRICTLY ONE SINGLE FULL-BLEED 35mm CONCERT PHOTOGRAPH — NO collage panels, NO Polaroid frames, NO split-screen, NO borders, NO text."
     )
+    prompt = _strip_proper_nouns_sh(prompt)
 
     cfg = provider_config()
     fal_plat = cfg.platforms.get("fal")
@@ -6709,7 +6937,11 @@ def upload_all_mapped_editions(
             targets.append((str(lc).lower(), f"lang_{str(lc).lower()}", str(ed.get("label") or lc.upper())))
     if not targets:
         base_lc = str(song.language or "en").strip().lower()
-        targets.append((base_lc, "long", _LANG_EDITION_LABELS.get(base_lc, base_lc.upper())))
+        _is_short_auto = (
+            str(plan_sel.get("delivery_format") or cp_cur.get("delivery_format") or "long").strip().lower() == "short"
+            or bool((cp_cur.get("youtube_short") or {}).get("is_native_short"))
+        )
+        targets.append((base_lc, "short" if _is_short_auto else "long", _LANG_EDITION_LABELS.get(base_lc, base_lc.upper())))
 
     ups = dict(cp_cur.get("youtube_uploads") or {})
     queued_list: list[dict] = []

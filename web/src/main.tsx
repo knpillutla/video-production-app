@@ -38,6 +38,7 @@ const CreativeSetup = lazy(() => import('./pages/CreativeSetup'));
 const CreateDocumentary = lazy(() => import('./pages/CreateDocumentary'));
 const CreateShortFilm = lazy(() => import('./pages/CreateShortFilm'));
 const CreateConcert = lazy(() => import('./pages/CreateConcert'));
+const CreateAudio = lazy(() => import('./pages/CreateAudio'));
 const Lyrics = lazy(() => import("./pages/Lyrics"));
 const LyricsDetail = lazy(() =>
   import("./pages/Lyrics").then((m) => ({ default: m.LyricsDetail })),
@@ -246,6 +247,7 @@ function App() {
             ["/jobs", "Job monitor", Activity],
             ["/model-inputs", "Model inputs", FolderOpen],
             ["/albums", "Albums", Disc3],
+            ["/create-audio", "Create audio", Disc3],
             ["/create-song", "Create song", Sparkles],
             ["/create-documentary", "Create documentary", Clapperboard],
             ["/create-short-film", "Create short film", Users],
@@ -391,6 +393,7 @@ function App() {
                 path="/performers/:performerId"
                 element={<IdentityPage />}
               />
+              <Route path="/create-audio" element={<CreateAudio />} />
               <Route path="/create-song" element={<CreativeSetup />} />
               <Route path="/create-documentary" element={<CreateDocumentary />} />
               <Route path="/create-short-film" element={<CreateShortFilm />} />

@@ -1159,6 +1159,61 @@ export function CharacterCastingPanel({
             </div>
           )}
 
+          {data.characters && data.characters.some((c) => !c.approved) && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "0.6rem",
+                flexWrap: "wrap",
+                padding: "0.5rem 0.75rem",
+                borderRadius: 8,
+                background: "#fffbeb",
+                border: "1px solid #f59e0b",
+                color: "#92400e",
+                fontSize: "0.78rem",
+                lineHeight: 1.4,
+              }}
+            >
+              <span>
+                <strong>⚠ Uncast characters:</strong>{" "}
+                {data.characters
+                  .filter((c) => !c.approved)
+                  .map((c) => c.name)
+                  .join(", ")}{" "}
+                — uncast characters will change faces/outfits between scenes. Lock a 4-pose sheet for each before generating images.
+              </span>
+              {(() => {
+                const firstUncast = data.characters.find((c) => !c.approved);
+                if (!firstUncast) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedChar(firstUncast.name);
+                      setTurnaroundBanner(null);
+                    }}
+                    style={{
+                      padding: "0.24rem 0.6rem",
+                      borderRadius: 6,
+                      border: "1px solid #d97706",
+                      background: "#fef3c7",
+                      color: "#92400e",
+                      fontWeight: 600,
+                      fontSize: "0.75rem",
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Cast {firstUncast.name} →
+                  </button>
+                );
+              })()}
+            </div>
+          )}
+
           {/* Auto 4-Angle Turnaround Live Status & Thumbnails */}
           {turnaroundBanner &&
             turnaroundBanner.charName.trim().toLowerCase() === (data.character_name || "").trim().toLowerCase() && (
@@ -1179,77 +1234,18 @@ export function CharacterCastingPanel({
                       ? `✓ 4-angle studio turnaround saved for ${turnaroundBanner.charName} (Front · Side · Full · Back)`
                       : `⚠️ Could not auto-extract turnaround for ${turnaroundBanner.charName} — you can retry from their pill above.`}
                 </div>
-              )}
-
-              {data.characters && data.characters.some((c) => !c.approved) && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "0.6rem",
-                    flexWrap: "wrap",
-                    padding: "0.5rem 0.75rem",
-                    borderRadius: 8,
-                    background: "#fffbeb",
-                    border: "1px solid #f59e0b",
-                    color: "#92400e",
-                    fontSize: "0.78rem",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  <span>
-                    <strong>⚠ Uncast characters:</strong>{" "}
-                    {data.characters
-                      .filter((c) => !c.approved)
-                      .map((c) => c.name)
-                      .join(", ")}{" "}
-                    — uncast characters will change faces/outfits between scenes. Lock a 4-pose sheet for each before generating images.
-                  </span>
-                  {(() => {
-                    const firstUncast = data.characters.find((c) => !c.approved);
-                    if (!firstUncast) return null;
-                    return (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedChar(firstUncast.name);
-                          setTurnaroundBanner(null);
-                        }}
-                        style={{
-                          padding: "0.24rem 0.6rem",
-                          borderRadius: 6,
-                          border: "1px solid #d97706",
-                          background: "#fef3c7",
-                          color: "#92400e",
-                          fontWeight: 600,
-                          fontSize: "0.75rem",
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        Cast {firstUncast.name} →
-                      </button>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {/* Auto 4-Angle Turnaround Live Status & Thumbnails */}
-              {turnaroundBanner &&
-                turnaroundBanner.charName.trim().toLowerCase() === (data.character_name || "").trim().toLowerCase() && (
+                {turnaroundBanner.views && turnaroundBanner.views.length > 0 && (
                   <div
                     style={{
                       display: "grid",
                       gridTemplateColumns:
-                        turnaroundBanner.views!.length === 1
+                        turnaroundBanner.views.length === 1
                           ? "minmax(220px, 460px)"
                           : "repeat(4, minmax(90px, 130px))",
                       gap: "0.5rem",
                     }}
                   >
-                    {turnaroundBanner.views!.map((v) => (
+                    {turnaroundBanner.views.map((v) => (
                       <div key={v.key} style={{ display: "grid", gap: "0.2rem", textAlign: "center" }}>
                         <AuthImg url={v.preview_url} alt={v.label} onClick={() => setZoomUrl(v.preview_url)} />
                         <small style={{ fontSize: "0.72rem", fontWeight: 600 }}>

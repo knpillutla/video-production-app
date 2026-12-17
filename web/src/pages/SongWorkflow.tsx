@@ -97,6 +97,7 @@ type Stage = {
   duration_minutes?: number | null;
   pipeline_steps?: PipelineStep[];
   planned_shots?: PlannedShot[];
+  planned_choreo_cuts?: Array<Record<string, unknown>>;
   artifacts: Artifact[];
 };
 
@@ -105,19 +106,19 @@ function estimateShotPricing(
   durationSec: number,
   pacingZone: string,
   motionPrompt: string,
-  engineOverride: "auto" | "omni12" | "hybrid" | "veo31" | "kling25",
+  engineOverride: "auto" | "local_vastai" | "omni12" | "hybrid" | "veo31" | "kling25",
   keyframeChain: boolean,
 ): { modelLabel: string; billableSec: number; costUsd: number; isVeo: boolean; isDrone: boolean } {
-  let m = plannedModel || "gemini-omni-1.2-flash";
+  let m = plannedModel || "local-vastai/ltx2.5";
   if (m !== "local-perspective-drone") {
-    if (engineOverride === "omni12") {
+    if (engineOverride === "local_vastai" || engineOverride === "auto") {
+      m = "local-vastai/ltx2.5";
+    } else if (engineOverride === "omni12") {
       m = "gemini-omni-1.2-flash";
     } else if (engineOverride === "veo31") {
       m = "fal-ai/veo3.1/fast/image-to-video";
     } else if (engineOverride === "kling25") {
       m = "fal-ai/kling-video/v2.5-turbo/pro/image-to-video";
-    } else if (engineOverride === "auto") {
-      m = "gemini-omni-1.2-flash";
     } else if (engineOverride === "hybrid") {
       const low = (motionPrompt || "").toLowerCase();
       const isHero =
@@ -130,6 +131,16 @@ function estimateShotPricing(
   }
   if (m === "local-perspective-drone") {
     return { modelLabel: "Local Drone", billableSec: durationSec || 5, costUsd: 0, isVeo: false, isDrone: true };
+  }
+  if (m.includes("local-vastai") || m.includes("ltx")) {
+    const billable = Math.max(1, Math.min(15, Math.round(durationSec || 6)));
+    return {
+      modelLabel: "LTX-2.5 (Vast.ai)",
+      billableSec: billable,
+      costUsd: 0,
+      isVeo: false,
+      isDrone: false,
+    };
   }
   if (m.includes("omni")) {
     const billable = Math.max(3, Math.min(15, Math.round(durationSec || 5)));
@@ -1115,7 +1126,7 @@ function ImageThumbTile({
           }}
         >
           {[
-            { key: "gemini", label: "Nano Pro" },
+            { key: "gemini", label: "Nano" },
             { key: "flux", label: "Flux" },
             { key: "z_image", label: "Z-Img" },
             { key: "imagen4", label: "Imagen 4" },
@@ -1330,82 +1341,96 @@ function VideoTileCard({
           >
             {artifact.label}
           </span>
-          {(modelLabel || priceLabel) && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.25rem", fontSize: "0.7rem" }}>
-              <span
-                style={{
-                  padding: "0.06rem 0.32rem",
-                  borderRadius: "4px",
-                  background: isVeo
-                    ? "rgba(79,70,229,0.12)"
-                    : isDrone
-                      ? "rgba(34,139,34,0.12)"
-                      : "rgba(0,0,0,0.06)",
-                  color: isVeo ? "#3730a3" : isDrone ? "#1b5e20" : "#374151",
-                  fontWeight: 600,
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {modelLabel}
-              </span>
-              <strong style={{ color: isDrone ? "#1b5e20" : "#111827", whiteSpace: "nowrap" }}>
-                {priceLabel}
-              </strong>
-            </div>
-          )}
+          {(modelLabel || priceLabel) && (() => {
+            const isLocalVast = Boolean(modelLabel?.toLowerCase().includes("ltx") || modelLabel?.toLowerCase().includes("vast"));
+            return (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.25rem", fontSize: "0.7rem" }}>
+                <span
+                  style={{
+                    padding: "0.06rem 0.32rem",
+                    borderRadius: "4px",
+                    background: isLocalVast
+                      ? "rgba(5,150,105,0.12)"
+                      : isVeo
+                        ? "rgba(79,70,229,0.12)"
+                        : isDrone
+                          ? "rgba(34,139,34,0.12)"
+                          : "rgba(0,0,0,0.06)",
+                    color: isLocalVast ? "#065f46" : isVeo ? "#3730a3" : isDrone ? "#1b5e20" : "#374151",
+                    fontWeight: 600,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {modelLabel}
+                </span>
+                <strong style={{ color: isLocalVast ? "#065f46" : isDrone ? "#1b5e20" : "#111827", whiteSpace: "nowrap" }}>
+                  {priceLabel}
+                </strong>
+              </div>
+            );
+          })()}
         </div>
       </button>
       {onRecreateWithModel && (
         <div
           style={{
             display: "flex",
+            flexWrap: "wrap",
             gap: "0.2rem",
             marginTop: "0.24rem",
           }}
         >
           {[
-            { key: "omni12", label: "Omni 1.2", active: Boolean(modelLabel?.toLowerCase().includes("omni")) },
-            { key: "veo31", label: "Veo 3.1", active: Boolean(isVeo) },
-            { key: "kling25", label: "Kling", active: !isVeo && !isDrone && !modelLabel?.toLowerCase().includes("omni") },
-            { key: "local", label: "Drone", active: Boolean(isDrone) },
+            { key: "local_vastai", label: "Local Vast", title: "Local Vast.ai (LTX-2.5 · $0)", active: Boolean(modelLabel?.toLowerCase().includes("ltx") || modelLabel?.toLowerCase().includes("vast")) },
+            { key: "omni12", label: "Omni 1.2", title: "Gemini Omni 1.2 Flash", active: Boolean(modelLabel?.toLowerCase().includes("omni")) },
+            { key: "veo31", label: "Veo 3.1", title: "Google Veo 3.1 Fast", active: Boolean(isVeo) },
+            { key: "kling25", label: "Kling", title: "Kling 2.5 Turbo Pro", active: !isVeo && !isDrone && !modelLabel?.toLowerCase().includes("omni") && !modelLabel?.toLowerCase().includes("ltx") && !modelLabel?.toLowerCase().includes("vast") },
+            { key: "local", label: "Drone", title: "Local Drone ($0)", active: Boolean(isDrone) },
           ].map((m) => (
             <button
               key={m.key}
               type="button"
               disabled={deleting}
-              title={`Recreate ${artifact.label} with ${m.label}`}
+              title={`Recreate ${artifact.label} with ${m.title}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onRecreateWithModel(m.key);
               }}
               style={{
-                flex: 1,
-                padding: "0.14rem 0.22rem",
-                fontSize: "0.66rem",
+                flex: "1 1 auto",
+                padding: "0.14rem 0.28rem",
+                fontSize: "0.65rem",
                 fontWeight: m.active ? 700 : 600,
                 borderRadius: "5px",
+                whiteSpace: "nowrap",
                 border: m.active
-                  ? m.key === "veo31"
-                    ? "1px solid #4f46e5"
-                    : m.key === "local"
-                      ? "1px solid #2e7d32"
-                      : "1px solid #4f772d"
+                  ? m.key === "local_vastai"
+                    ? "1px solid #059669"
+                    : m.key === "veo31"
+                      ? "1px solid #4f46e5"
+                      : m.key === "local"
+                        ? "1px solid #2e7d32"
+                        : "1px solid #4f772d"
                   : "1px solid rgba(15,23,42,0.16)",
                 background: m.active
-                  ? m.key === "veo31"
-                    ? "rgba(79,70,229,0.14)"
-                    : m.key === "local"
-                      ? "rgba(34,139,34,0.14)"
-                      : "rgba(79,119,45,0.14)"
+                  ? m.key === "local_vastai"
+                    ? "rgba(5,150,105,0.14)"
+                    : m.key === "veo31"
+                      ? "rgba(79,70,229,0.14)"
+                      : m.key === "local"
+                        ? "rgba(34,139,34,0.14)"
+                        : "rgba(79,119,45,0.14)"
                   : "#fff",
                 color: m.active
-                  ? m.key === "veo31"
-                    ? "#3730a3"
-                    : m.key === "local"
-                      ? "#1b5e20"
-                      : "#2d4a16"
+                  ? m.key === "local_vastai"
+                    ? "#065f46"
+                    : m.key === "veo31"
+                      ? "#3730a3"
+                      : m.key === "local"
+                        ? "#1b5e20"
+                        : "#2d4a16"
                   : "#374151",
                 cursor: deleting ? "wait" : "pointer",
                 margin: 0,
@@ -1724,6 +1749,7 @@ function ImageLightboxModal({
                       }}
                     >
                       <option value="auto">Same model</option>
+                      <option value="local_vastai">Local Vast.ai · LTX-2.5 ($0)</option>
                       <option value="omni12">Gemini Omni 1.2 Flash ($0.35)</option>
                       <option value="veo31">Veo 3.1 Fast</option>
                       <option value="kling25">Kling 2.5 Pro</option>
@@ -1893,14 +1919,15 @@ function StageArtifacts({
   const [shortSeconds, setShortSeconds] = useState(28);
   const [assembleOverlayText, setAssembleOverlayText] = useState("");
   const [smartClipExtend, setSmartClipExtend] = useState(false);
+  const isConcertProd = productionFormat === "concert";
   const [finStoryOrder, setFinStoryOrder] = useState(false);
-  const [finAiFoley, setFinAiFoley] = useState(true);
-  const [finBeatSync, setFinBeatSync] = useState(!isDialogueFilm);
-  const [finSpeedRamp, setFinSpeedRamp] = useState(!isDialogueFilm);
+  const [finAiFoley, setFinAiFoley] = useState(!isConcertProd);
+  const [finBeatSync, setFinBeatSync] = useState(!isDialogueFilm && !isConcertProd);
+  const [finSpeedRamp, setFinSpeedRamp] = useState(!isDialogueFilm && !isConcertProd);
   const [finTitleCards, setFinTitleCards] = useState(false);
   const [finCinemaScope, setFinCinemaScope] = useState(false);
-  const [finColorMatch, setFinColorMatch] = useState(true);
-  const [finImpactPhysics, setFinImpactPhysics] = useState(!isDialogueFilm);
+  const [finColorMatch, setFinColorMatch] = useState(!isConcertProd);
+  const [finImpactPhysics, setFinImpactPhysics] = useState(!isDialogueFilm && !isConcertProd);
   const [finBurnSubs, setFinBurnSubs] = useState(false);
   const [finChapterLabels, setFinChapterLabels] = useState(false);
   const [imageEngine, setImageEngine] = useState<"auto" | "openai" | "gemini" | "gemini_pro" | "z_image">("gemini");
@@ -2113,7 +2140,7 @@ function StageArtifacts({
   const isImageGallery = stage.key === "images";
   const isVideoGallery = stage.key === "video";
   const [videoPanelOpen, setVideoPanelOpen] = useState(false);
-  const [videoMotionEngine, setVideoMotionEngine] = useState<"auto" | "omni12" | "hybrid" | "veo31" | "kling25">("auto");
+  const [videoMotionEngine, setVideoMotionEngine] = useState<"auto" | "local_vastai" | "omni12" | "hybrid" | "veo31" | "kling25">("auto");
   const [videoKeyframeChain, setVideoKeyframeChain] = useState(false);
   const firstImageSvId = String(
     (imageArtifacts[0]?.data as Record<string, unknown> | undefined)?.song_video_id || "",
@@ -2877,12 +2904,414 @@ function StageArtifacts({
     );
   }
 
+  const isPostProcessing =
+    stage.key === "lipsync" &&
+    ((stage.planned_choreo_cuts || []).length > 0 ||
+      stage.artifacts.some((a) => Boolean((a.data as Record<string, unknown> | undefined)?.is_choreographed_cut)));
+
+  if (isPostProcessing) {
+    const ppVideoArtifacts = stage.artifacts.filter(
+      (a) => a.kind === "video" && Boolean(a.media_url) && Boolean((a.data as Record<string, unknown> | undefined)?.is_choreographed_cut),
+    );
+    const ppPlanned = stage.planned_choreo_cuts || [];
+    const ppByIdx = new Map<number, Artifact>();
+    for (const ca of ppVideoArtifacts) {
+      const ci = Number((ca.data as Record<string, unknown> | undefined)?.cut_index ?? -1);
+      if (ci >= 0) ppByIdx.set(ci, ca);
+    }
+    const ppSteps = stage.pipeline_steps || [];
+    const ppDoneSteps = ppSteps.filter((st) => st.status === "completed").length;
+    const ppRunningStep = ppSteps.find((st) => st.status === "running");
+    const ppVocalEstCnt = ppPlanned.filter((pc) => Boolean(pc.needs_lipsync || pc.camera_type === "vocal_closeup")).length;
+    const ppEstUsd = (ppVocalEstCnt * 0.014).toFixed(2);
+    const activePpVid = ppVideoArtifacts.find((a) => a.id === selected) || ppVideoArtifacts[0] || null;
+    const activePpIdx = activePpVid ? ppVideoArtifacts.findIndex((a) => a.id === activePpVid.id) : -1;
+    const showPpPopup = videoPanelOpen && Boolean(activePpVid);
+    // Default to Pipeline Logs while running (matching Song & Assemble 4K behavior)
+    const effPpTab = ppRunningStep && autoReturnToArtifacts ? "logs" : detailTab;
+
+    const actNames: Record<string, string> = {
+      act1_cobalt: "Act 1 · Opening (Cobalt)",
+      act2_amber: "Act 2 · Chorus Build (Amber)",
+      act3_magenta: "Act 3 · Solo & Jam (Magenta)",
+      act4_gold: "Act 4 · Peak Lift (Gold)",
+      act5_finale: "Act 5 · Finale Climax",
+    };
+    type PpSlot = {
+      cutIndex: number;
+      actGrade: string;
+      cameraIndex: number;
+      cameraType: string;
+      cameraMove: string;
+      startSec: number;
+      endSec: number;
+      needsLipsync: boolean;
+      artifact: Artifact | null;
+    };
+    const ppSlots: PpSlot[] =
+      ppPlanned.length > 0
+        ? ppPlanned.map((pc, idx) => {
+            const ci = Number(pc.cut_index ?? idx);
+            const art = ppByIdx.get(ci) || null;
+            const ad = (art?.data as Record<string, unknown> | undefined) || {};
+            return {
+              cutIndex: ci,
+              actGrade: String(pc.act_grade || ad.act_grade || "act2_amber"),
+              cameraIndex: Number(pc.camera_index ?? ad.source_camera_index ?? 0),
+              cameraType: String(pc.camera_type || ad.camera_type || ""),
+              cameraMove: String(pc.camera_move || ad.camera_move || "cut"),
+              startSec: Number(pc.start_sec ?? 0),
+              endSec: Number(pc.end_sec ?? 0),
+              needsLipsync: Boolean(pc.needs_lipsync || pc.camera_type === "vocal_closeup" || ad.lip_sync),
+              artifact: art,
+            };
+          })
+        : ppVideoArtifacts.map((ca, idx) => {
+            const ad = (ca.data as Record<string, unknown> | undefined) || {};
+            return {
+              cutIndex: Number(ad.cut_index ?? idx),
+              actGrade: String(ad.act_grade || "act2_amber"),
+              cameraIndex: Number(ad.source_camera_index ?? 0),
+              cameraType: String(ad.camera_type || ""),
+              cameraMove: String(ad.camera_move || "cut"),
+              startSec: 0,
+              endSec: 0,
+              needsLipsync: Boolean(ad.lip_sync),
+              artifact: ca,
+            };
+          });
+    const ppGroups: { key: string; title: string; items: PpSlot[] }[] = [];
+    const ppGroupMap = new Map<string, { key: string; title: string; items: PpSlot[] }>();
+    for (const sl of ppSlots) {
+      let g = ppGroupMap.get(sl.actGrade);
+      if (!g) {
+        g = { key: sl.actGrade, title: actNames[sl.actGrade] || sl.actGrade.replaceAll("_", " "), items: [] };
+        ppGroupMap.set(sl.actGrade, g);
+        ppGroups.push(g);
+      }
+      g.items.push(sl);
+    }
+    const ppReadyCount = ppSlots.filter((s) => Boolean(s.artifact)).length;
+
+    return (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "0.85rem", alignItems: "start" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "0.35rem" }}>
+            <button
+              type="button"
+              className={effPpTab === "artifacts" ? "primary" : "ghost"}
+              onClick={() => {
+                setAutoReturnToArtifacts(false);
+                setDetailTab("artifacts");
+              }}
+              style={{ padding: "0.32rem 0.8rem", fontSize: "0.82rem", margin: 0 }}
+            >
+              Artifacts ({ppReadyCount}/{ppSlots.length} cuts)
+            </button>
+            <button
+              type="button"
+              className={effPpTab === "logs" ? "primary" : "ghost"}
+              onClick={() => {
+                setAutoReturnToArtifacts(false);
+                setDetailTab("logs");
+              }}
+              style={{ padding: "0.32rem 0.8rem", fontSize: "0.82rem", margin: 0 }}
+            >
+              Pipeline Logs
+              {ppSteps.length > 0 ? ` (${ppDoneSteps}/${ppSteps.length}${ppRunningStep ? " · Running" : ""})` : ""}
+            </button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <span className="badge">
+              Local Choreography: $0.00 · Kling LipSync ({ppVocalEstCnt} vocal cuts): ~${ppEstUsd}
+            </span>
+            <Button
+              disabled={runInline.isPending || Boolean(ppRunningStep)}
+              onClick={() => {
+                setAutoReturnToArtifacts(true);
+                setDetailTab("logs");
+                runInline.mutate({ path: `/songs/${songId}/workflow/run/lipsync` });
+              }}
+            >
+              {ppRunningStep ? "Running Post-Processing..." : ppReadyCount > 0 ? "Re-run Post-Processing" : "Start / run Post-Processing"}
+            </Button>
+          </div>
+        </div>
+
+        <ErrorNotice error={runInline.error} />
+
+        {effPpTab === "logs" ? (
+          <section className="panel" style={{ display: "grid", gap: "0.65rem", padding: "0.95rem 1.05rem", background: "#fff" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+              <strong style={{ fontSize: "0.92rem" }}>
+                Post-Processing (Camera Cuts &amp; Lip-Sync) · Pipeline Logs ({ppDoneSteps}/{ppSteps.length})
+              </strong>
+              <small style={{ opacity: 0.72 }}>Local Supersampled Camera Choreography ($0) + Vocal-Isolated Kling LipSync</small>
+            </div>
+            {ppSteps.length === 0 ? (
+              <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.75 }}>
+                Ready to run: {ppSlots.length} local camera-choreographed broadcast cuts ($0.00) + {ppVocalEstCnt} Kling LipSync vocal close-ups (~${ppEstUsd}). Click <strong>Start / run Post-Processing</strong> above.
+              </p>
+            ) : (
+              <div style={{ display: "grid", gap: "0.45rem" }}>
+                {ppSteps.map((st, sIdx) => {
+                  const isRun = st.status === "running";
+                  const isOk = st.status === "completed";
+                  const isErr = st.status === "failed" || st.status === "error";
+                  const elSec =
+                    st.duration_seconds != null
+                      ? Math.round(st.duration_seconds)
+                      : st.started_at && isRun
+                        ? Math.max(0, Math.round((liveNowMs - new Date(st.started_at).getTime()) / 1000))
+                        : null;
+                  const estSec = st.estimated_max_seconds != null ? Math.round(st.estimated_max_seconds) : null;
+                  return (
+                    <div
+                      key={`${st.key}-${sIdx}`}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.6rem",
+                        flexWrap: "wrap",
+                        padding: "0.5rem 0.75rem",
+                        borderRadius: 8,
+                        border: isErr
+                          ? "1px solid rgba(200,40,40,0.35)"
+                          : isOk
+                            ? "1px solid rgba(46,125,50,0.28)"
+                            : isRun
+                              ? "1px solid rgba(202,138,4,0.45)"
+                              : "1px solid rgba(15,23,42,0.1)",
+                        background: isErr
+                          ? "rgba(200,40,40,0.05)"
+                          : isOk
+                            ? "rgba(46,125,50,0.05)"
+                            : isRun
+                              ? "rgba(250,204,21,0.08)"
+                              : "rgba(15,23,42,0.02)",
+                      }}
+                    >
+                      <div style={{ display: "grid", gap: "0.15rem" }}>
+                        <strong style={{ fontSize: "0.82rem" }}>
+                          {isOk ? "✓ " : isRun ? "⏳ " : isErr ? "⚠ " : "• "}
+                          Step {st.step}: {st.label}
+                        </strong>
+                        {st.summary && <small style={{ opacity: 0.78 }}>{st.summary}</small>}
+                        {st.error && <small style={{ color: "#9c1f1f" }}>{st.error}</small>}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.75rem", fontVariantNumeric: "tabular-nums" }}>
+                        {st.model && <span className="badge">{st.model}</span>}
+                        {elSec != null && (
+                          <span className="badge">
+                            {elSec}s{estSec != null ? ` / ${estSec}s` : ""}
+                          </span>
+                        )}
+                        <span className="badge">{st.status}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="panel" style={{ display: "grid", gap: "0.75rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Post-Processing · Final Scenes in Playback Order</h2>
+                <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", opacity: 0.8 }}>
+                  {ppReadyCount}/{ppSlots.length} choreographed &amp; lip-synced cuts ready — click any ready cut to preview before Dumb Assemble 4K
+                </p>
+              </div>
+            </div>
+            <div style={{ display: "grid", gap: "0.65rem" }}>
+              {ppGroups.map((grp) => (
+                <div
+                  key={grp.key}
+                  style={{
+                    border: "1px solid rgba(15,23,42,0.12)",
+                    borderRadius: 10,
+                    padding: "0.65rem 0.75rem",
+                    background: "rgba(15,23,42,0.018)",
+                    display: "grid",
+                    gap: "0.55rem",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ fontSize: "0.84rem" }}>🎬 {grp.title}</strong>
+                    <span className="badge">
+                      {grp.items.filter((i) => Boolean(i.artifact)).length}/{grp.items.length} clips
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(205px, 1fr))",
+                      gap: "0.65rem",
+                    }}
+                  >
+                    {grp.items.map((sl) => {
+                      const ca = sl.artifact;
+                      const isSel = Boolean(ca && activePpVid?.id === ca.id);
+                      const moveLbl = sl.cameraMove.replaceAll("_", " ");
+                      const srcImg = storyboardImages?.[sl.cameraIndex] || storyboardImages?.[0];
+                      const isLipSynced = Boolean(ca && (ca.data as Record<string, unknown> | undefined)?.lip_sync);
+                      const isLipSyncRunning = Boolean(!isLipSynced && ca && String((ca.data as Record<string, unknown> | undefined)?.lipsync_status || "") === "running");
+                      const isOriginalAsIs = sl.cameraMove === "original" || sl.cameraMove === "as_is" || sl.cameraMove === "static_wide";
+                      const cutModelLbl = sl.needsLipsync
+                        ? (isLipSynced ? "✓ Kling LipSync" : isLipSyncRunning ? "⏳ Lip-Syncing..." : "Kling LipSync")
+                        : isOriginalAsIs
+                          ? `Original Cam ${sl.cameraIndex + 1}`
+                          : `Cam ${sl.cameraIndex + 1} · ${moveLbl}`;
+                      const cutPriceLbl = `${sl.startSec.toFixed(1)}s–${sl.endSec.toFixed(1)}s · ${sl.needsLipsync ? "$0.014" : "$0"}`;
+                      const provenanceRow = (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.28rem", marginTop: "0.28rem" }}>
+                          {isOriginalAsIs ? (
+                            <span
+                              style={{
+                                fontSize: "0.64rem",
+                                fontWeight: 600,
+                                padding: "0.1rem 0.42rem",
+                                borderRadius: 999,
+                                background: "rgba(16,185,129,0.14)",
+                                color: "#047857",
+                              }}
+                            >
+                              Original Cam {sl.cameraIndex + 1} (As-Is)
+                            </span>
+                          ) : (
+                            <>
+                              <span
+                                style={{
+                                  fontSize: "0.64rem",
+                                  fontWeight: 600,
+                                  padding: "0.1rem 0.42rem",
+                                  borderRadius: 999,
+                                  background: "rgba(37,99,235,0.12)",
+                                  color: "#1d4ed8",
+                                }}
+                              >
+                                Camera Cut · {moveLbl}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: "0.64rem",
+                                  fontWeight: 600,
+                                  padding: "0.1rem 0.42rem",
+                                  borderRadius: 999,
+                                  background: "rgba(15,23,42,0.08)",
+                                  color: "#334155",
+                                }}
+                              >
+                                from Original Cam {sl.cameraIndex + 1}
+                              </span>
+                            </>
+                          )}
+                          {sl.needsLipsync && (
+                            <span
+                              style={{
+                                fontSize: "0.64rem",
+                                fontWeight: 600,
+                                padding: "0.1rem 0.42rem",
+                                borderRadius: 999,
+                                background: isLipSynced
+                                  ? "rgba(46,125,50,0.16)"
+                                  : isLipSyncRunning
+                                    ? "rgba(37,99,235,0.16)"
+                                    : "rgba(217,119,6,0.15)",
+                                color: isLipSynced ? "#1b5e20" : isLipSyncRunning ? "#1d4ed8" : "#b45309",
+                              }}
+                            >
+                              {isLipSynced ? "Lip-Sync ✓" : isLipSyncRunning ? "⏳ Lip-Syncing..." : "Lip-Sync Pending"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                      if (!ca) {
+                        return (
+                          <div key={`pp-pending-${sl.cutIndex}`} style={{ display: "grid", gap: "0.15rem" }}>
+                            <VideoTileCard
+                              artifact={{
+                                id: `pp-pending-${sl.cutIndex}`,
+                                kind: "video",
+                                label: `Cut ${sl.cutIndex + 1} · ${sl.cameraType.replaceAll("_", " ")}`,
+                                status: "pending",
+                                data: {},
+                              }}
+                              sourceImage={srcImg}
+                              selected={false}
+                              pending
+                              modelLabel={cutModelLbl}
+                              priceLabel={cutPriceLbl}
+                              onClick={() => {}}
+                            />
+                            {provenanceRow}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={ca.id} style={{ display: "grid", gap: "0.15rem" }}>
+                          <VideoTileCard
+                            artifact={{
+                              ...ca,
+                              label: `Cut ${sl.cutIndex + 1} · ${sl.cameraType.replaceAll("_", " ")}`,
+                            }}
+                            sourceImage={srcImg}
+                            selected={isSel}
+                            modelLabel={cutModelLbl}
+                            priceLabel={cutPriceLbl}
+                            onClick={() => {
+                              setSelected(ca.id);
+                              setVideoPanelOpen(true);
+                            }}
+                            onDelete={ca.delete_url ? () => deleteRowArtifact.mutate(ca.delete_url!) : undefined}
+                            deleting={deleteRowArtifact.isPending}
+                          />
+                          {provenanceRow}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {showPpPopup && activePpVid && (
+          <ImageLightboxModal
+            artifact={activePpVid}
+            songId={songId}
+            onPrev={
+              ppVideoArtifacts.length > 1 && activePpIdx >= 0
+                ? () => setSelected(ppVideoArtifacts[(activePpIdx - 1 + ppVideoArtifacts.length) % ppVideoArtifacts.length].id)
+                : undefined
+            }
+            onNext={
+              ppVideoArtifacts.length > 1 && activePpIdx >= 0
+                ? () => setSelected(ppVideoArtifacts[(activePpIdx + 1) % ppVideoArtifacts.length].id)
+                : undefined
+            }
+            onClose={() => setVideoPanelOpen(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (isVideoGallery) {
     const videoArtifacts = stage.artifacts.filter((a) => a.kind === "video" && Boolean(a.media_url));
     const otherVideoArtifacts = stage.artifacts.filter((a) => !(a.kind === "video" && Boolean(a.media_url)));
     const plannedShots: PlannedShot[] = stage.planned_shots || [];
+    const masterVideoArtifacts = videoArtifacts.filter(
+      (va) => !Boolean((va.data as Record<string, unknown> | undefined)?.is_choreographed_cut),
+    );
+    const choreoCutArtifacts = videoArtifacts.filter((va) =>
+      Boolean((va.data as Record<string, unknown> | undefined)?.is_choreographed_cut),
+    );
     const vidByPos = new Map<number, Artifact>();
-    for (const va of videoArtifacts) {
+    for (const va of masterVideoArtifacts) {
       const m = va.label.match(/(\d+)/);
       if (m) vidByPos.set(Number(m[1]) - 1, va);
     }
@@ -2925,6 +3354,15 @@ function StageArtifacts({
     const activeVid = videoArtifacts.find((a) => a.id === selected) || videoArtifacts[0] || null;
     const activeVidIdx = activeVid ? videoArtifacts.findIndex((a) => a.id === activeVid.id) : -1;
     const showRightPanel = videoPanelOpen && Boolean(activeVid);
+    const vidPipelineSteps = stage.pipeline_steps || [];
+    const vidDoneSteps = vidPipelineSteps.filter((st) => st.status === "completed").length;
+    const vidRunningStep = vidPipelineSteps.find((st) => st.status === "running");
+    const plannedChoreoCuts = stage.planned_choreo_cuts || [];
+    const choreoByCutIdx = new Map<number, Artifact>();
+    for (const ca of choreoCutArtifacts) {
+      const ci = Number((ca.data as Record<string, unknown> | undefined)?.cut_index ?? -1);
+      if (ci >= 0) choreoByCutIdx.set(ci, ca);
+    }
     return (
       <div
         style={{
@@ -2934,6 +3372,117 @@ function StageArtifacts({
           alignItems: "start",
         }}
       >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "0.35rem" }}>
+            <button
+              type="button"
+              className={detailTab === "artifacts" ? "primary" : "ghost"}
+              onClick={() => setDetailTab("artifacts")}
+              style={{ padding: "0.32rem 0.8rem", fontSize: "0.82rem", margin: 0 }}
+            >
+              Artifacts
+            </button>
+            <button
+              type="button"
+              className={detailTab === "logs" ? "primary" : "ghost"}
+              onClick={() => setDetailTab("logs")}
+              style={{ padding: "0.32rem 0.8rem", fontSize: "0.82rem", margin: 0 }}
+            >
+              Pipeline Logs
+              {vidPipelineSteps.length > 0
+                ? ` (${vidDoneSteps}/${vidPipelineSteps.length}${vidRunningStep ? " · Running" : ""})`
+                : ""}
+            </button>
+          </div>
+          {vidRunningStep && (
+            <span style={{ fontSize: "0.78rem", color: "#8d6e00", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+              Running: {vidRunningStep.label}
+              {(() => {
+                const el = vidRunningStep.started_at
+                  ? Math.max(0, Math.round((liveNowMs - new Date(vidRunningStep.started_at).getTime()) / 1000))
+                  : null;
+                const est = vidRunningStep.estimated_max_seconds ?? null;
+                return el != null && est != null ? ` (${el}s / ${est}s)` : el != null ? ` (${el}s)` : "";
+              })()}
+            </span>
+          )}
+        </div>
+
+        {detailTab === "logs" ? (
+          <section
+            className="panel"
+            style={{ display: "grid", gap: "0.65rem", padding: "0.95rem 1.05rem", background: "#fff" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: "0.92rem" }}>Video Clips · Live Pipeline Logs ({vidDoneSteps}/{vidPipelineSteps.length})</strong>
+              <small style={{ opacity: 0.7 }}>Master Omni Clips · Local Camera Choreography ($0) · Kling LipSync</small>
+            </div>
+            {vidPipelineSteps.length === 0 ? (
+              <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.72 }}>No pipeline steps recorded yet. Click Start / run video clips to begin.</p>
+            ) : (
+              <div style={{ display: "grid", gap: "0.45rem" }}>
+                {vidPipelineSteps.map((st, sIdx) => {
+                  const isRun = st.status === "running";
+                  const isOk = st.status === "completed";
+                  const isErr = st.status === "failed" || st.status === "error";
+                  const elSec =
+                    st.duration_seconds != null
+                      ? Math.round(st.duration_seconds)
+                      : st.started_at && isRun
+                        ? Math.max(0, Math.round((liveNowMs - new Date(st.started_at).getTime()) / 1000))
+                        : null;
+                  const estSec = st.estimated_max_seconds != null ? Math.round(st.estimated_max_seconds) : null;
+                  return (
+                    <div
+                      key={`${st.key}-${sIdx}`}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.6rem",
+                        flexWrap: "wrap",
+                        padding: "0.5rem 0.75rem",
+                        borderRadius: 8,
+                        border: isErr
+                          ? "1px solid rgba(200,40,40,0.35)"
+                          : isOk
+                            ? "1px solid rgba(46,125,50,0.28)"
+                            : isRun
+                              ? "1px solid rgba(202,138,4,0.45)"
+                              : "1px solid rgba(15,23,42,0.1)",
+                        background: isErr
+                          ? "rgba(200,40,40,0.05)"
+                          : isOk
+                            ? "rgba(46,125,50,0.05)"
+                            : isRun
+                              ? "rgba(250,204,21,0.08)"
+                              : "rgba(15,23,42,0.02)",
+                      }}
+                    >
+                      <div style={{ display: "grid", gap: "0.15rem" }}>
+                        <strong style={{ fontSize: "0.82rem" }}>
+                          {isOk ? "✓ " : isRun ? "⏳ " : isErr ? "⚠ " : "• "}
+                          Step {st.step}: {st.label}
+                        </strong>
+                        {st.summary && <small style={{ opacity: 0.78 }}>{st.summary}</small>}
+                        {st.error && <small style={{ color: "#9c1f1f" }}>{st.error}</small>}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.75rem", fontVariantNumeric: "tabular-nums" }}>
+                        {st.model && <span className="badge">{st.model}</span>}
+                        {elSec != null && (
+                          <span className="badge">
+                            {elSec}s{estSec != null ? ` / ${estSec}s` : ""}
+                          </span>
+                        )}
+                        <span className="badge">{st.status}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
         <section className="panel" aria-label="Video Clips artifacts" style={{ display: "grid", gap: "0.75rem", minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
             <div>
@@ -2946,10 +3495,11 @@ function StageArtifacts({
               <select
                 aria-label="Motion model engine"
                 value={videoMotionEngine}
-                onChange={(e) => setVideoMotionEngine(e.target.value as "auto" | "omni12" | "hybrid" | "veo31" | "kling25")}
+                onChange={(e) => setVideoMotionEngine(e.target.value as "auto" | "local_vastai" | "omni12" | "hybrid" | "veo31" | "kling25")}
                 style={{ width: "auto", margin: 0, fontSize: "0.8rem", padding: "0.35rem 0.55rem" }}
               >
-                <option value="auto">Auto (Gemini Omni 1.2 Flash · Google Flow · $0.35)</option>
+                <option value="auto">Auto (Local Vast.ai · LTX-2.5 · $0)</option>
+                <option value="local_vastai">All Local Vast.ai · LTX-2.5 ($0)</option>
                 <option value="omni12">All Gemini Omni 1.2 Flash ($0.35/5s)</option>
                 <option value="veo31">All Google Veo 3.1 Fast</option>
                 <option value="kling25">All Kling 2.5 Turbo Pro ($0.35/5s)</option>
@@ -3058,7 +3608,7 @@ function StageArtifacts({
                 <span style={{ opacity: 0.78 }}>
                   {[
                     veoCount > 0 ? `${veoCount} Veo 3.1 Fast` : "",
-                    klingCount > 0 ? `${klingCount} ${videoMotionEngine === "kling25" || videoMotionEngine === "hybrid" ? "Kling 2.5 Pro" : "Omni 1.2 Flash"}` : "",
+                    klingCount > 0 ? `${klingCount} ${videoMotionEngine === "kling25" || videoMotionEngine === "hybrid" ? "Kling 2.5 Pro" : videoMotionEngine === "omni12" ? "Omni 1.2 Flash" : "LTX-2.5 (Vast.ai · $0)"}` : "",
                     droneCount > 0 ? `${droneCount} Local Drone ($0)` : "",
                   ]
                     .filter(Boolean)
@@ -3188,6 +3738,193 @@ function StageArtifacts({
             })}
           </div>
 
+          {(plannedChoreoCuts.length > 0 || choreoCutArtifacts.length > 0) && (() => {
+            const actNames: Record<string, string> = {
+              act1_cobalt: "Act 1 · Opening (Cobalt)",
+              act2_amber: "Act 2 · Chorus Build (Amber)",
+              act3_magenta: "Act 3 · Solo & Jam (Magenta)",
+              act4_gold: "Act 4 · Peak Lift (Gold)",
+              act5_finale: "Act 5 · Finale Climax",
+            };
+            type CutSlot = {
+              cutIndex: number;
+              actGrade: string;
+              cameraIndex: number;
+              cameraType: string;
+              cameraMove: string;
+              startSec: number;
+              endSec: number;
+              needsLipsync: boolean;
+              artifact: Artifact | null;
+            };
+            const slots: CutSlot[] =
+              plannedChoreoCuts.length > 0
+                ? plannedChoreoCuts.map((pc, idx) => {
+                    const ci = Number(pc.cut_index ?? idx);
+                    const art = choreoByCutIdx.get(ci) || null;
+                    const ad = (art?.data as Record<string, unknown> | undefined) || {};
+                    return {
+                      cutIndex: ci,
+                      actGrade: String(pc.act_grade || ad.act_grade || "act2_amber"),
+                      cameraIndex: Number(pc.camera_index ?? ad.source_camera_index ?? 0),
+                      cameraType: String(pc.camera_type || ad.camera_type || ""),
+                      cameraMove: String(pc.camera_move || ad.camera_move || "cut"),
+                      startSec: Number(pc.start_sec ?? 0),
+                      endSec: Number(pc.end_sec ?? 0),
+                      needsLipsync: Boolean(pc.needs_lipsync || pc.camera_type === "vocal_closeup" || ad.lip_sync),
+                      artifact: art,
+                    };
+                  })
+                : choreoCutArtifacts.map((ca, idx) => {
+                    const ad = (ca.data as Record<string, unknown> | undefined) || {};
+                    return {
+                      cutIndex: Number(ad.cut_index ?? idx),
+                      actGrade: String(ad.act_grade || "act2_amber"),
+                      cameraIndex: Number(ad.source_camera_index ?? 0),
+                      cameraType: String(ad.camera_type || ""),
+                      cameraMove: String(ad.camera_move || "cut"),
+                      startSec: 0,
+                      endSec: 0,
+                      needsLipsync: Boolean(ad.lip_sync),
+                      artifact: ca,
+                    };
+                  });
+            const groups: { key: string; title: string; items: CutSlot[] }[] = [];
+            const groupMap = new Map<string, { key: string; title: string; items: CutSlot[] }>();
+            for (const sl of slots) {
+              let g = groupMap.get(sl.actGrade);
+              if (!g) {
+                g = { key: sl.actGrade, title: actNames[sl.actGrade] || sl.actGrade.replaceAll("_", " "), items: [] };
+                groupMap.set(sl.actGrade, g);
+                groups.push(g);
+              }
+              g.items.push(sl);
+            }
+            const readyChoreoCount = slots.filter((s) => Boolean(s.artifact)).length;
+            return (
+              <div style={{ display: "grid", gap: "0.65rem", marginTop: "0.35rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                  <strong style={{ fontSize: "0.9rem" }}>
+                    Choreographed Broadcast Cuts ({readyChoreoCount}/{slots.length} ready · $0 Local + Kling LipSync)
+                  </strong>
+                  <small style={{ opacity: 0.75 }}>
+                    Scene / Act boxes from Camera Choreography Script — empty slots fill automatically after Master Clips finish
+                  </small>
+                </div>
+                <div style={{ display: "grid", gap: "0.65rem" }}>
+                  {groups.map((grp) => (
+                    <div
+                      key={grp.key}
+                      style={{
+                        border: "1px solid rgba(15,23,42,0.12)",
+                        borderRadius: 10,
+                        padding: "0.6rem 0.7rem",
+                        background: "rgba(15,23,42,0.018)",
+                        display: "grid",
+                        gap: "0.5rem",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <strong style={{ fontSize: "0.82rem" }}>🎬 {grp.title}</strong>
+                        <span className="badge">
+                          {grp.items.filter((i) => Boolean(i.artifact)).length}/{grp.items.length} cuts
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                          gap: "0.5rem",
+                        }}
+                      >
+                        {grp.items.map((sl) => {
+                          const ca = sl.artifact;
+                          const isSel = Boolean(ca && activeVid?.id === ca.id);
+                          const moveLbl = sl.cameraMove.replaceAll("_", " ");
+                          if (!ca) {
+                            return (
+                              <div
+                                key={`pending-cut-${sl.cutIndex}`}
+                                style={{
+                                  padding: "0.5rem 0.6rem",
+                                  borderRadius: 8,
+                                  border: "1px dashed rgba(15,23,42,0.24)",
+                                  background: "rgba(255,255,255,0.65)",
+                                  display: "grid",
+                                  gap: "0.22rem",
+                                  opacity: 0.82,
+                                }}
+                              >
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.35rem" }}>
+                                  <strong style={{ fontSize: "0.78rem", color: "#475569" }}>
+                                    ⏳ Cut {sl.cutIndex + 1} (Pending)
+                                  </strong>
+                                  <span className="badge" style={{ fontSize: "0.66rem" }}>
+                                    {sl.needsLipsync ? "Kling LipSync" : `Cam ${sl.cameraIndex + 1}`}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: "0.72rem", color: "#64748b" }}>
+                                  {moveLbl} · {sl.cameraType.replaceAll("_", " ")}
+                                </div>
+                                <div style={{ fontSize: "0.68rem", color: "#94a3b8" }}>
+                                  {sl.startSec.toFixed(1)}s–{sl.endSec.toFixed(1)}s · Local $0
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <button
+                              key={ca.id}
+                              type="button"
+                              onClick={() => {
+                                setSelected(ca.id);
+                                setVideoPanelOpen(true);
+                              }}
+                              style={{
+                                textAlign: "left",
+                                padding: "0.5rem 0.6rem",
+                                borderRadius: 8,
+                                border: isSel ? "2px solid #2e7d32" : "1px solid rgba(46,125,50,0.28)",
+                                background: isSel ? "rgba(46,125,50,0.08)" : "#fff",
+                                cursor: "pointer",
+                                display: "grid",
+                                gap: "0.25rem",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.35rem" }}>
+                                <strong style={{ fontSize: "0.78rem", color: "#111827" }}>
+                                  ▶ Cut {sl.cutIndex + 1}
+                                </strong>
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 600,
+                                    padding: "0.1rem 0.4rem",
+                                    borderRadius: 999,
+                                    background: sl.needsLipsync ? "rgba(46,125,50,0.14)" : "rgba(15,23,42,0.07)",
+                                    color: sl.needsLipsync ? "#1b5e20" : "#334155",
+                                  }}
+                                >
+                                  {sl.needsLipsync ? "Kling LipSync" : `Cam ${sl.cameraIndex + 1}`}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: "0.72rem", color: "#475569", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {moveLbl} · {sl.cameraType.replaceAll("_", " ")}
+                              </div>
+                              <div style={{ fontSize: "0.68rem", color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {sl.startSec.toFixed(1)}s–{sl.endSec.toFixed(1)}s · Ready
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {otherVideoArtifacts.length > 0 && (
             <div style={{ display: "grid", gap: "0.5rem" }}>
               {otherVideoArtifacts.map((a, index) => {
@@ -3219,6 +3956,7 @@ function StageArtifacts({
             </div>
           )}
         </section>
+        )}
 
         {showRightPanel && activeVid && (
           <ImageLightboxModal
@@ -3437,24 +4175,51 @@ function StageArtifacts({
                     <Upload size={14} />
                     {studioActionBusy === "dc" ? "Routing & Queuing..." : "Auto-Upload All Mapped Languages"}
                   </Button>
-                  <Button
-                    variant="outline"
-                    disabled={runInline.isPending || activeYtChannels.length === 0}
-                    style={{ width: "100%", whiteSpace: "normal", justifyContent: "center" }}
-                    onClick={() => setYtUploadModal({ videoKind: "long" })}
-                  >
-                    <Upload size={14} />
-                    Upload Long Video (Manual Channel)
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={runInline.isPending || activeYtChannels.length === 0 || !stage.artifacts.some((a) => a.source === "youtube-short")}
-                    style={{ width: "100%", whiteSpace: "normal", justifyContent: "center" }}
-                    onClick={() => setYtUploadModal({ videoKind: "short" })}
-                  >
-                    <Upload size={14} />
-                    Upload 9:16 Short
-                  </Button>
+                  {(() => {
+                    const hasShortArt = stage.artifacts.some(
+                      (a) =>
+                        a.source === "youtube-short" ||
+                        Boolean((a.data as Record<string, unknown> | undefined)?.is_native_short),
+                    );
+                    const isNativeShortProd = stage.artifacts.some(
+                      (a) => Boolean((a.data as Record<string, unknown> | undefined)?.is_native_short),
+                    );
+                    return (
+                      <>
+                        {isNativeShortProd ? (
+                          <Button
+                            disabled={runInline.isPending || activeYtChannels.length === 0}
+                            style={{ width: "100%", whiteSpace: "normal", justifyContent: "center", background: "#dc2626", borderColor: "#dc2626" }}
+                            onClick={() => setYtUploadModal({ videoKind: "short", label: "YouTube Short (9:16)" })}
+                          >
+                            <Upload size={14} />
+                            Upload as YouTube Short (9:16)
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              variant="outline"
+                              disabled={runInline.isPending || activeYtChannels.length === 0}
+                              style={{ width: "100%", whiteSpace: "normal", justifyContent: "center" }}
+                              onClick={() => setYtUploadModal({ videoKind: "long" })}
+                            >
+                              <Upload size={14} />
+                              Upload Long Video (Manual Channel)
+                            </Button>
+                            <Button
+                              variant="outline"
+                              disabled={runInline.isPending || activeYtChannels.length === 0 || !hasShortArt}
+                              style={{ width: "100%", whiteSpace: "normal", justifyContent: "center" }}
+                              onClick={() => setYtUploadModal({ videoKind: "short" })}
+                            >
+                              <Upload size={14} />
+                              Upload 9:16 Short
+                            </Button>
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
                   {(() => {
                     const pkgArt = stage.artifacts.find((a) => (a.data as Record<string, unknown> | undefined)?.artifact_type === "youtube_package");
                     const uvs = Array.isArray((pkgArt?.data as Record<string, unknown> | undefined)?.upload_videos)

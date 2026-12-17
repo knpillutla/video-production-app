@@ -185,6 +185,38 @@ def submit(platform, key, model, payload):
             return {"audio_bytes": read_audio(response), "provider_job_id": response.headers.get("id", "")}
 
 
+def submit_musicapi_extend(key, model, continue_clip_id, continue_at, title, tags, prompt, instrumental=False):
+    """Extend an existing Suno/MusicAPI clip seamlessly for 6-8 minute continuous anthems."""
+    with httpx.Client(timeout=65, follow_redirects=False) as client:
+        body = {
+            "task_type": "extend_music",
+            "mv": model,
+            "continue_clip_id": str(continue_clip_id),
+            "continue_at": max(15, int(continue_at)),
+            "title": str(title or ""),
+            "tags": str(tags or ""),
+            "custom_mode": True,
+            "make_instrumental": bool(instrumental),
+            "prompt": "" if instrumental else str(prompt or ""),
+        }
+        response = model_post(
+            client,
+            "https://api.musicapi.ai/api/v1/sonic/create",
+            headers={"Authorization": "Bearer " + key},
+            json=body,
+        )
+        response.raise_for_status()
+        data = response.json()
+        identifier = data.get("task_id")
+        if (
+            data.get("code", 200) != 200
+            or not isinstance(identifier, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identifier)
+        ):
+            raise ValueError("MusicAPI extend submission did not return a valid task ID")
+        return identifier
+
+
 def poll_musicapi(key, identifier):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identifier):
         raise ValueError("Invalid provider task ID")

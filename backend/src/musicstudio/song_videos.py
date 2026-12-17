@@ -183,6 +183,24 @@ def propose(
         raise HTTPException(422, f"Still and visualizer videos support up to {max_still_scenes} scenes")
     timeline = scene_timeline(duration, data)
     choreo_plan = (creative.effective.get("choreography_plan") or []) if creative and isinstance(creative.effective, dict) else []
+    # Multi-Cam Broadcast Concerts use a Fixed Master Camera Pool (7-8 for <=1m, 10 for 1-3m, 12 for >3m)
+    # stored in `creative.checkpoint["concert_instrument_timeline"]` — NEVER inflate to duration/5s (e.g. 36)!
+    _ci_tl_sv = (
+        (creative.checkpoint or {}).get("concert_instrument_timeline")
+        if (creative and isinstance(creative.checkpoint, dict))
+        else None
+    )
+    if (
+        data.production_format == "concert"
+        and isinstance(_ci_tl_sv, list)
+        and len(_ci_tl_sv) >= 4
+        and any(isinstance(x, dict) and x.get("camera_type") for x in _ci_tl_sv)
+    ):
+        while len(timeline) < len(_ci_tl_sv):
+            timeline.append(dict(timeline[-1]) if timeline else {"index": len(timeline), "duration_seconds": 8.0})
+        timeline = timeline[: len(_ci_tl_sv)]
+        if not choreo_plan:
+            choreo_plan = _ci_tl_sv
     if (
         choreo_plan
         and data.video_type == "motion_cinematic"
@@ -1233,6 +1251,36 @@ def delete_song_video_image(
     return {"deleted_position": position, "song_video_id": str(row.id), "auto_resumed": bool(auto_resume)}
 
 
+@router.delete("/song-videos/{identifier}/choreo-cuts/{cut_index}")
+def delete_song_video_choreo_cut(
+    identifier: uuid.UUID,
+    cut_index: int,
+    db: DB,
+    access: Tenant,
+):
+    """Delete a single Post-Processing broadcast cut so Re-run Post-Processing recreates ONLY that 1 cut idempotently."""
+    from pathlib import Path as _Path
+
+    access.require(ADMIN_ROLES)
+    row = scoped(db, SongVideo, identifier, access, True)
+    cp = dict(row.checkpoint or {})
+    existing = list(cp.get("choreographed_cuts") or [])
+    remaining = [c for c in existing if not (isinstance(c, dict) and int(c.get("cut_index", -1)) == cut_index)]
+    cp["choreographed_cuts"] = remaining
+    cp.pop("choreographed_master_sig", None)
+    row.checkpoint = cp
+    # Also clear any disk lip-sync cache files for this song's cut_index if present so a fresh retake runs cleanly
+    try:
+        cache_dir = _Path("/media/_studio_cache") / str(row.id)
+        if cache_dir.exists():
+            for _cf in cache_dir.glob("edl-lipsync-*.reqid"):
+                _cf.unlink(missing_ok=True)
+    except Exception:
+        pass
+    db.commit()
+    return {"deleted": True, "cut_index": cut_index, "remaining_cuts": len(remaining)}
+
+
 @router.delete("/song-videos/{identifier}/clips/{position}")
 def delete_song_video_clip(
     identifier: uuid.UUID,
@@ -1278,7 +1326,7 @@ def delete_song_video_clip(
         cur_ov = dict(ov_map.get(str(position)) or {})
         if clean_tweak:
             cur_ov["tweak"] = clean_tweak
-        if clean_vm in {"auto", "kling25", "veo31", "local"}:
+        if clean_vm in {"auto", "local_vastai", "ltx25", "omni12", "kling25", "veo31", "local"}:
             cur_ov["video_model"] = clean_vm
         if chain_to_next is not None:
             cur_ov["chain_to_next"] = bool(chain_to_next)

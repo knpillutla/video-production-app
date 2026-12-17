@@ -1,11 +1,13 @@
 """Checkpointed artwork generation followed by full-duration still-image encoding."""
 
 from datetime import datetime, timezone
+import hashlib
 import io
 import math
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -27,7 +29,7 @@ from musicstudio.media_providers import (
     zimage_request,
 )
 from musicstudio.creative_plans import compute_mantra_cycle
-from musicstudio.models import CreativePlan, Job, Song, SongVersion, SongVideo, SongVideoImage
+from musicstudio.models import Asset, CreativePlan, Job, Song, SongVersion, SongVideo, SongVideoImage
 from musicstudio.music import budget
 from musicstudio.music_generation_jobs import JobPending
 from musicstudio.music_jobs import TerminalJobError
@@ -883,6 +885,8 @@ def render_motion(
     no_repeat_shots: bool = False,
     show_chapter_labels: bool = False,
     story_order_forward: bool = False,
+    channel_watermark: str = "",
+    vertical_short: bool = False,
 ):
     """Per-clip checkpointed 4K upscale + cache + instant stream-copy stitch + 320k AAC master mux.
 
@@ -896,16 +900,20 @@ def render_motion(
     from concurrent.futures import ThreadPoolExecutor as _FoleyPool
 
     vfx = vfx or {}
-    width, height = (
-        (3840, 2160) if resolution == "4k"
-        else ((1280, 720) if resolution == "720p" else (1920, 1080))
-    )
+    if vertical_short:
+        # Native 1080x1920 (9:16) vertical Full HD master for YouTube Shorts
+        width, height = (1080, 1920)
+    else:
+        width, height = (
+            (3840, 2160) if resolution == "4k"
+            else ((1280, 720) if resolution == "720p" else (1920, 1080))
+        )
     # Crisp cinema xfade cross-dissolves (0.45s max so transitions stay buttery smooth with zero ghosted double-exposure)
     use_fade = len(paths) > 1
     xfade_dur = 0.45 if use_fade else 0.0
     # Fast Single-Pass 4K Upscale: when xfade is active, prep clips & dissolve at 1080p (4x fewer pixels)
     # and upscale ONCE to 4K 3840x2160 at the very end of Phase 2 (~5-6x faster, identical 4K sharpness!).
-    fast_single_4k = bool(use_fade and width >= 3840)
+    fast_single_4k = bool(use_fade and width >= 3840 and not vertical_short)
     work_w, work_h = (1920, 1080) if fast_single_4k else (width, height)
     upscale_sharp = ""
     effects = effect_filters(vfx, work_w, work_h)
@@ -957,6 +965,12 @@ def render_motion(
         s_meta = timeline[i] if i < len(timeline) else {}
         pacing_zone = str(s_meta.get("pacing_zone") or "").strip().lower()
         raw_dur = float(s_meta.get("duration_seconds") or 5.0)
+        if _is_native_omni_film and i < len(paths):
+            # Native Omni 1.2 Flash Short Films & Web Series: ALWAYS use each clip's actual probed MP4
+            # duration at 1.0x real-time speed so dialogue & final punchlines are NEVER chopped off!
+            _probed_omni_d = _probe_media_duration(paths[i], raw_dur)
+            if _probed_omni_d >= 0.8:
+                raw_dur = round(_probed_omni_d, 2)
         has_spoken_dialogue = bool(str(s_meta.get("dialogue_line") or "").strip())
         # Preserve FULL natural clip duration for Short Films / Web Series / Dialogue / Documentaries
         # (NEVER chop 8-9s Omni acting clips to 3-4s or cut actors off mid-sentence!).
@@ -1037,7 +1051,7 @@ def render_motion(
 
     # Musical Peak / Beat-Drop Alignment (for Songs): gently nudge pre-climax clip speeds (±12% max)
     # so the first 'climax' shot lands right on the song's biggest musical crescendo!
-    if not tts_chapter_timings and len(base_items) >= 4:
+    if not tts_chapter_timings and not _is_native_omni_film and not _is_concert_fmt and len(base_items) >= 4:
         climax_idx = next((idx_b for idx_b, it in enumerate(base_items) if it[8] == "climax"), None)
         if climax_idx is not None and climax_idx >= 2:
             peak_t = find_musical_climax_seconds(Path(audio), float(duration))
@@ -1113,8 +1127,12 @@ def render_motion(
             _prev_pz_s = ordered_items[_k_s - 1][8]
             _next_pz_s = ordered_items[_k_s][8]
             _xf_s = (
-                0.25 if (_prev_pz_s == "climax" or _next_pz_s == "climax")
-                else (0.45 if (_prev_pz_s == "building" or _next_pz_s == "building") else xfade_dur)
+                xfade_dur
+                if (_is_short_film_fmt or _is_concert_fmt)
+                else (
+                    0.25 if (_prev_pz_s == "climax" or _next_pz_s == "climax")
+                    else (0.45 if (_prev_pz_s == "building" or _next_pz_s == "building") else xfade_dur)
+                )
             ) if use_fade else 0.0
             _story_total += max(0.3, ordered_items[_k_s][6] - min(_xf_s, ordered_items[_k_s][6] * 0.35))
         duration = round(max(4.0, _story_total), 2)
@@ -1702,8 +1720,12 @@ def render_motion(
                 if pos_a + 1 < len(ordered_ts):
                     _next_pz_a = ordered_ts[pos_a + 1][3]
                     _sxf_a = (
-                        0.25 if (c_pz_a == "climax" or _next_pz_a == "climax")
-                        else (0.45 if (c_pz_a == "building" or _next_pz_a == "building") else xfade_dur)
+                        xfade_dur
+                        if (_is_short_film_fmt or _is_concert_fmt)
+                        else (
+                            0.25 if (c_pz_a == "climax" or _next_pz_a == "climax")
+                            else (0.45 if (c_pz_a == "building" or _next_pz_a == "building") else xfade_dur)
+                        )
                     ) if use_fade else 0.0
                     _cur_oa += max(0.3, c_dur_a - min(_sxf_a, c_dur_a * 0.35))
             if _omni_parts:
@@ -1786,9 +1808,10 @@ def render_motion(
 
         _p2_start = _time_p2.monotonic()
         scope_vf = f",{CINEMASCOPE_239_VF}" if cinemascope_239 else ""
-        # Organic ARRI Alexa Film Finish for Short Films / Web Series: skip heavy contrast/unsharp halos
-        # so skin tones, natural highlights, and shallow bokeh stay soft and photographic like Google Flow!
-        if _is_short_film_fmt:
+        # Organic ARRI Alexa Film Finish for Short Films / Web Series & Live Concerts:
+        # skip heavy double-unsharp/grain halos (Concerts already have 5-Act grading in Post-Processing!)
+        # so skin tones, faces, natural highlights, and shallow bokeh stay crystal-clear in 4K!
+        if _is_short_film_fmt or _is_concert_fmt:
             final_scale = (
                 f"{scope_vf},scale={width}:{height}:flags=lanczos:in_color_matrix=bt709:out_color_matrix=bt709:out_range=tv"
                 if fast_single_4k
@@ -1879,11 +1902,25 @@ def render_motion(
                         target_xf = 0.85
                         xf_name = "fade"
                     else:
-                        target_xf = (
-                            0.25 if (prev_pz == "climax" or next_pz == "climax")
-                            else (0.45 if (prev_pz == "building" or next_pz == "building") else xfade_dur)
-                        )
-                        xf_name = "fade"
+                        if _is_concert_fmt:
+                            _next_sec_low = str((timeline[ordered_ts[k][2]] if (0 <= ordered_ts[k][2] < len(timeline) and isinstance(timeline[ordered_ts[k][2]], dict)) else {}).get("section") or "").lower()
+                            _is_blinder_drop = any(kw in _next_sec_low for kw in ("drop", "confetti", "climax", "explos", "burst", "finale"))
+                            if _is_blinder_drop:
+                                # Crisp 2-frame stage blinder optical flash right on major chorus drop / confetti cut!
+                                target_xf = 0.09
+                                xf_name = "fadewhite"
+                            else:
+                                target_xf = xfade_dur
+                                xf_name = "fade"
+                        elif _is_short_film_fmt:
+                            target_xf = xfade_dur
+                            xf_name = "fade"
+                        else:
+                            target_xf = (
+                                0.25 if (prev_pz == "climax" or next_pz == "climax")
+                                else (0.45 if (prev_pz == "building" or next_pz == "building") else xfade_dur)
+                            )
+                            xf_name = "fade"
                     d_xf = round(min(target_xf, max(0.04, ch_end * 0.35), max(0.04, next_dur * 0.35)), 3)
                     offset = round(max(0.0, ch_end - d_xf), 3)
                     out_label = f"xf{k}"
@@ -1903,9 +1940,48 @@ def render_motion(
 
             fade_parts = []
             if is_first_chunk and not _is_short_film_fmt:
-                fade_parts.append("fade=t=in:st=0:d=0.8")
+                fade_parts.append("fade=t=in:st=0:d=0.35" if _is_concert_fmt else "fade=t=in:st=0:d=0.8")
+            # Live Concert Broadcast Lower-Third Overlay (2.8s–8.0s, $0): translucent dark pill + gold bar + Song Title · LIVE IN CONCERT
+            if is_first_chunk and _is_concert_fmt and opening_title_card and ch_end >= 5.5:
+                _lt_title = (
+                    str(opening_title_card)
+                    .replace("\\", "")
+                    .replace("'", "")
+                    .replace(":", " -")
+                    .replace("%", "")
+                    .strip()[:44]
+                )
+                if _lt_title:
+                    _lt_end = round(min(8.0, max(5.2, ch_end - 0.3)), 2)
+                    _lt_en = f"between(t,2.8,{_lt_end:.2f})"
+                    _lt_font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                    _lt_font_reg = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+                    fade_parts.append(f"drawbox=x=56:y=ih-164:w=740:h=108:color=black@0.58:t=fill:enable='{_lt_en}'")
+                    fade_parts.append(f"drawbox=x=56:y=ih-164:w=8:h=108:color=0xf59e0b@0.98:t=fill:enable='{_lt_en}'")
+                    fade_parts.append(
+                        f"drawtext=fontfile={_lt_font}:text='{_lt_title}':x=84:y=h-146:fontsize=36:fontcolor=white@0.98:enable='{_lt_en}'"
+                    )
+                    fade_parts.append(
+                        f"drawtext=fontfile={_lt_font_reg}:text='LIVE IN CONCERT':x=84:y=h-96:fontsize=20:fontcolor=0xfbbf24@0.95:enable='{_lt_en}'"
+                    )
             if is_last_chunk:
                 fade_parts.append(f"fade=t=out:st={round(max(0.5, ch_end - 1.5), 3):.3f}:d=1.5")
+            # Subtle top-right broadcast channel watermark ($0, when set in Create Concert)
+            if _is_concert_fmt and channel_watermark:
+                _wm_clean = (
+                    str(channel_watermark)
+                    .replace("\\", "")
+                    .replace("'", "")
+                    .replace(":", " ")
+                    .replace("%", "")
+                    .strip()[:28]
+                    .upper()
+                )
+                if _wm_clean:
+                    _wm_font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                    fade_parts.append(
+                        f"drawtext=fontfile={_wm_font}:text='{_wm_clean}':x=w-tw-44:y=34:fontsize=24:fontcolor=white@0.68:shadowcolor=black@0.55:shadowx=2:shadowy=2"
+                    )
             fade_chain_ch = ("," + ",".join(fade_parts)) if fade_parts else ""
             ch_filters.append(
                 f"[{prev_label}]setpts=PTS-STARTPTS{fade_chain_ch}{final_scale},format=yuv420p[vout]"
@@ -2057,6 +2133,22 @@ def render_motion(
             sub_in_idx = next_in
             next_in += 1
             mux_cmd += ["-i", str(subbass_stem_path)]
+        crowd_in_idx = None
+        if _is_concert_fmt and dlg_in_idx is None:
+            try:
+                from musicstudio.cinema_polish import ensure_concert_crowd_cheer_stem
+                _crowd_cache_wav = Path("/media/_studio_cache/concert-live-crowd-cheer-v1.wav")
+                _crowd_wav_p = ensure_concert_crowd_cheer_stem(
+                    fal_key or "",
+                    fal_media_hosts or set(),
+                    _crowd_cache_wav,
+                )
+                if _crowd_wav_p is not None and _crowd_wav_p.exists():
+                    crowd_in_idx = next_in
+                    next_in += 1
+                    mux_cmd += ["-stream_loop", "-1", "-i", str(_crowd_wav_p)]
+            except Exception:
+                crowd_in_idx = None
 
         # For Short Films & Web Series with actor dialogue (native Omni or locked TTS), never let a documentary
         # TTS narrator track speak over the actors — mute the base track if it came from TTS narration!
@@ -2087,10 +2179,13 @@ def render_motion(
         # Always extend/loop the base BGM bed to match the FULL film duration so amix(duration=first)
         # NEVER cuts off actor dialogue or music early when clips are longer than the base MP3!
         _dur_f_aud = _eff_mux_dur
+        # For Live Concerts, apply subtle 10% stadium early-reflection room glue onto the Suno mix so the band
+        # acoustically inhabits the exact same arena space as the cheering crowd (crystal-clear vocals, zero mud!).
+        _concert_room_af = ",aecho=0.88:0.86:24|48:0.11|0.06" if _is_concert_fmt else ""
         af_filters = [
             f"[1:a:0]volume=0.0,apad=whole_dur={_dur_f_aud:.3f},atrim=0:{_dur_f_aud:.3f},asetpts=PTS-STARTPTS[aclean]"
             if _mute_narrator_bed
-            else f"[1:a:0]highpass=f=28,afftdn=nf=-28:nr=10:nt=w,aloop=loop=-1:size=2000000000,atrim=0:{_dur_f_aud:.3f},asetpts=PTS-STARTPTS[aclean]"
+            else f"[1:a:0]highpass=f=28,afftdn=nf=-28:nr=10:nt=w{_concert_room_af},aloop=loop=-1:size=2000000000,atrim=0:{_dur_f_aud:.3f},asetpts=PTS-STARTPTS[aclean]"
         ]
         bed_label = "aclean"
         if sfx_in_idx is not None:
@@ -2105,12 +2200,48 @@ def render_motion(
             bed_label = "asub"
         _aud_fade_d = 1.2 if _is_dialogue_skit_mux else 2.4
         _aud_fade_st = round(max(0.5, _eff_mux_dur - _aud_fade_d), 2)
-        if dlg_in_idx is not None:
+        if _is_concert_fmt and dlg_in_idx is None:
+            # Real cached live arena crowd cheer/clapping stem (or procedural stadium murmur fallback)
+            # mixed gently (-21 dB under vocals, swelling naturally on intro walk-on & final 3.2s applause)
+            # so concerts feel authentically LIVE while keeping Suno's vocals & instruments 100% crystal-clear!
+            _cr_end_st = round(max(1.0, _eff_mux_dur - 3.6), 2)
+            if crowd_in_idx is not None:
+                af_filters.append(
+                    f"[{crowd_in_idx}:a:0]atrim=0:{_eff_mux_dur:.3f},asetpts=PTS-STARTPTS,"
+                    f"highpass=f=180,lowpass=f=5500,"
+                    f"volume='0.085 + 0.085*exp(-t/2.4) + 0.175*between(t,{_cr_end_st:.2f},{_eff_mux_dur:.2f})':eval=frame,"
+                    f"afade=t=in:st=0:d=0.5,afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f}[acrowd]"
+                )
+            else:
+                af_filters.append(
+                    f"anoisesrc=color=pink:sample_rate=48000:duration={_eff_mux_dur:.3f},"
+                    f"aformat=channel_layouts=stereo,"
+                    f"highpass=f=260,lowpass=f=2300,"
+                    f"aecho=0.8:0.75:65|140:0.35|0.22,"
+                    f"volume='0.065 + 0.055*exp(-t/2.4) + 0.12*between(t,{_cr_end_st:.2f},{_eff_mux_dur:.2f})':eval=frame,"
+                    f"afade=t=in:st=0:d=0.6,afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f}[acrowd]"
+                )
             af_filters.append(
-                f"[{dlg_in_idx}:a:0]asplit=2[dlg_sc][dlg_mix];"
-                f"[{bed_label}][dlg_sc]sidechaincompress=threshold=0.025:ratio=6:attack=40:release=320[aducked];"
-                f"[aducked][dlg_mix]amix=inputs=2:duration=first:dropout_transition=0:weights=1 1.15,afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},alimiter=limit=0.96[aout]"
+                f"[{bed_label}][acrowd]amix=inputs=2:duration=first:dropout_transition=0:weights=1 1,"
+                f"afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},loudnorm=I=-14:TP=-1.0:LRA=9[aout]"
             )
+        elif dlg_in_idx is not None:
+            if _is_native_omni_film:
+                # Dialogue-forward sitcom/cinema mix: keep actor voices crystal-clear at -14 LUFS
+                # and tuck the instrumental BGM softly underneath (weight 0.16 + strong sidechain ducking).
+                af_filters.append(
+                    f"[{dlg_in_idx}:a:0]asplit=2[dlg_sc][dlg_mix];"
+                    f"[{bed_label}]volume=0.22[abgm_low];"
+                    f"[abgm_low][dlg_sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[aducked];"
+                    f"[aducked][dlg_mix]amix=inputs=2:duration=first:dropout_transition=0:weights=0.75 1.35:normalize=0,"
+                    f"afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},loudnorm=I=-14:TP=-1.0:LRA=9[aout]"
+                )
+            else:
+                af_filters.append(
+                    f"[{dlg_in_idx}:a:0]asplit=2[dlg_sc][dlg_mix];"
+                    f"[{bed_label}][dlg_sc]sidechaincompress=threshold=0.025:ratio=6:attack=40:release=320[aducked];"
+                    f"[aducked][dlg_mix]amix=inputs=2:duration=first:dropout_transition=0:weights=1 1.15,afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},alimiter=limit=0.96[aout]"
+                )
         else:
             af_filters.append(f"[{bed_label}]afade=t=out:st={_aud_fade_st:.2f}:d={_aud_fade_d:.2f},alimiter=limit=0.96[aout]")
 
@@ -2226,6 +2357,73 @@ def render_motion(
 
 
 
+def _extract_stage_hero_vision_lock(stage_hero_bytes: bytes, member_names: list[str]) -> dict:
+    """1-second Vision pass (~$0.0005, cached per Stage Hero SHA) that extracts exact venue lighting
+    and each band member's exact Stage Hero outfit & instrument as crisp text — so solo close-ups,
+    2-shots, crowds, and aerial drone shots keep 100% visual continuity WITHOUT passing the 4-person
+    front-on Stage Hero canvas into nano-banana/edit (which causes background cloning & double people!)."""
+    import base64 as _b64_shv
+
+    try:
+        cfg = provider_config()
+        oa_plat = cfg.platforms.get("openai")
+        oa_key = oa_plat.api_key.get_secret_value() if oa_plat and oa_plat.api_key else ""
+        g_plat = cfg.platforms.get("gemini")
+        g_key = g_plat.api_key.get_secret_value() if g_plat and g_plat.api_key else ""
+        if not oa_key and not g_key:
+            return {}
+        b64_img = _b64_shv.b64encode(stage_hero_bytes).decode("ascii")
+        names_str = ", ".join(member_names) if member_names else "each band member"
+        prompt = (
+            f"Inspect this live concert Stage Hero photograph showing band members ({names_str}). "
+            "Extract strictly factual, vivid visual details so other camera angles match 100%: "
+            "(1) `venue_lighting`: 1 concise sentence describing the exact stage backdrop pattern/colors, spotlights, haze, floor & arena vibe (ZERO text/words). "
+            "(2) `members`: JSON object mapping each member name to their EXACT outfit (jacket/shirt/dress colors, embroidery, pants, glasses) AND exact instrument/mic they hold (e.g. 'handheld microphone ONLY — no guitar/drums'). "
+            'Reply ONLY with JSON: {"venue_lighting": "...", "members": {"Name": "..."}}'
+        )
+        if oa_key:
+            with httpx.Client(timeout=20) as client:
+                r = client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {oa_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": "gpt-4o-mini",
+                        "temperature": 0.0,
+                        "max_tokens": 350,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64_img, "detail": "high"}},
+                                ],
+                            }
+                        ],
+                    },
+                )
+                if r.is_success:
+                    parsed = json.loads(r.json()["choices"][0]["message"]["content"])
+                    if isinstance(parsed, dict) and parsed.get("venue_lighting"):
+                        return parsed
+        if g_key:
+            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            body = {
+                "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/png", "data": b64_img}}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
+            }
+            with httpx.Client(timeout=20) as client:
+                r = client.post(url, params={"key": g_key}, json=body)
+                if r.is_success:
+                    txt = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    parsed = json.loads(txt)
+                    if isinstance(parsed, dict) and parsed.get("venue_lighting"):
+                        return parsed
+    except Exception:
+        pass
+    return {}
+
+
 def _vision_anatomy_qa(
     image_bytes: bytes,
     expected_cast_count: int,
@@ -2262,7 +2460,7 @@ def _vision_anatomy_qa(
             + f"Expected main foreground cast count: {expected_cast_count if expected_cast_count > 0 else 'any'}. "
             + "Check carefully for: "
             "(1) ANATOMY: extra/duplicate arms, hands, legs, wings, fused/mutated limbs, extra/duplicate heads (unless explicitly requested), or disconnected/floating body parts; "
-            "(2) CLONES/DISTORTION: duplicated/cloned foreground lead characters, merged bodies, or severely distorted/melted faces; "
+            "(2) CLONES, MULTI-POSE SHEET LEAK & DISTORTION: ALWAYS REJECT (`pass: false`) if the image shows a multi-pose reference sheet / casting turnaround strip / split-screen / white or gray studio background / the SAME person cloned side-by-side 2+ times (e.g. wearing a plain black casting t-shirt next to themselves), OR any duplicated/cloned band member or severely distorted/melted face; "
             "(3) PASTED STUDIO CUTOUT POSE: a creature/bird/character pasted stiffly front-facing and symmetrical in mid-air like a flat studio casting portrait instead of natural in-scene action & perspective; "
             "(4) ARCHITECTURE, ANACHRONISM & FRAMING MISMATCH: thick dark enclosed stone temple walls or boxy window/doorway framing when the scene/vehicle is an open-air sunlit pavilion or airborne chariot, OR any bizarre floating sci-fi/modern object/sphere/tower that does not belong in the era; "
             "(5) WARDROBE BLEED / HALLUCINATED ACCESSORIES: gender wardrobe bleed, hallucinated extra clothing, or garbled text/logos/watermarks; "
@@ -2405,6 +2603,28 @@ def song_video_job(identifier, attempt):
                 )
             )
             count = row.payload["options"]["image_count"]
+            # For Audio-Directed Multi-Cam Concerts, sync `count` and `row.payload` to the full
+            # `concert_instrument_timeline` camera count (e.g. 7 cameras including `crowd` / `interior_stage`)
+            # so Camera 6+ is NEVER dropped and Assemble 4K executes all 11+ broadcast EDL cuts!
+            _opts_sync_mc = row.payload.get("options") or {}
+            if str(_opts_sync_mc.get("production_format") or "").strip().lower() == "concert":
+                _plan_mc_sync = db.scalar(
+                    select(CreativePlan)
+                    .where(CreativePlan.song_id == row.song_id, CreativePlan.workspace_id == row.workspace_id)
+                    .order_by(CreativePlan.created_at.desc())
+                )
+                _tl_mc_sync = (row.checkpoint or {}).get("concert_instrument_timeline") or (
+                    (_plan_mc_sync.checkpoint or {}).get("concert_instrument_timeline") if _plan_mc_sync else None
+                )
+                if (
+                    isinstance(_tl_mc_sync, list)
+                    and len(_tl_mc_sync) >= 4
+                    and any(isinstance(x, dict) and x.get("camera_type") for x in _tl_mc_sync)
+                    and len(_tl_mc_sync) != count
+                ):
+                    # Note: song_videos.payload is immutable (PG trigger studio_song_video_lock),
+                    # so ONLY update local `count` in memory (and `_p_prompts` expands from `_tl_mc_sync` below)!
+                    count = len(_tl_mc_sync)
             if len(images) < count:
                 if row.checkpoint.get("local_only"):
                     raise TerminalJobError(
@@ -2884,6 +3104,7 @@ def song_video_job(identifier, attempt):
 
                     # Concert Master Band Collage Anchor (generated once per band & cached for reuse!)
                     _concert_collage_uri: str | None = None
+                    _concert_collage_bytes: bytes | None = None
                     _is_concert_prod = str(_opts_p.get("production_format") or "").strip().lower() == "concert"
                     if _is_concert_prod and _p_plan is not None:
                         _cc_aid = str(_p_plan_cp.get("concert_collage_asset_id") or "").strip()
@@ -2909,8 +3130,10 @@ def song_video_job(identifier, attempt):
                         if _cc_aid:
                             try:
                                 _cc_b = materialize(db, uuid.UUID(_cc_aid), row.workspace_id, root, "concert-collage").read_bytes()
+                                _concert_collage_bytes = _cc_b
                                 _concert_collage_uri = _p_data_uri(_cc_b, "image/png")
                             except Exception:
+                                _concert_collage_bytes = None
                                 _concert_collage_uri = None
                         if not _concert_collage_uri:
                             try:
@@ -2978,9 +3201,122 @@ def song_video_job(identifier, attempt):
                                         "approved_casting_asset_id": str(_cc_asset.id),
                                     }
                                     db.commit()
+                                    _concert_collage_bytes = _cc_bytes
                                     _concert_collage_uri = _p_data_uri(_cc_bytes, "image/png")
                             except Exception:
+                                _concert_collage_bytes = None
                                 _concert_collage_uri = None
+
+                    # Extract concrete Stage Hero wardrobe + venue lighting text ONCE per Stage Hero SHA
+                    # (cached on row.checkpoint — never commit _p_plan mid-transaction to avoid workspace_budgets deadlocks!)
+                    _sh_vision_lock: dict = {}
+                    if _is_concert_prod and _concert_collage_bytes:
+                        _sh_sha = hashlib.sha256(_concert_collage_bytes).hexdigest()[:16]
+                        _cached_vl = (row.checkpoint or {}).get("stage_hero_vision_lock")
+                        if isinstance(_cached_vl, dict) and _cached_vl.get("sha") == _sh_sha and _cached_vl.get("venue_lighting"):
+                            _sh_vision_lock = _cached_vl
+                        else:
+                            _bp_vl = ((_p_plan.checkpoint or {}).get("production_blueprint") or {}) if _p_plan is not None else {}
+                            _m_names_vl = [str(c.get("name") or "").strip() for c in (_bp_vl.get("characters") or []) if isinstance(c, dict) and c.get("name")]
+                            _ext_vl = _extract_stage_hero_vision_lock(_concert_collage_bytes, _m_names_vl)
+                            if _ext_vl:
+                                _sh_vision_lock = {**_ext_vl, "sha": _sh_sha}
+                                row.checkpoint = {**(row.checkpoint or {}), "stage_hero_vision_lock": _sh_vision_lock}
+
+                    # Build & cache the 360° Locked Concert Venue Pack (Plate 2: Reverse Arena, Plate 3: 45° Side-Wing Stage, Plate 4: Back-of-Arena Aerial)
+                    # chained visually from Plate 1 (Front Stage Hero) so ALL 12-16 camera angles share ONE identical stadium, LED wall, and lighting palette!
+                    _venue_plate_uris: dict[str, str] = {}
+                    if _is_concert_prod and _concert_collage_uri and _concert_collage_bytes:
+                        _vp_sha = hashlib.sha256(_concert_collage_bytes).hexdigest()[:16]
+                        _cached_vp = (row.checkpoint or {}).get("concert_venue_plates")
+                        _vp_aids: dict[str, str] = (
+                            dict(_cached_vp.get("plates") or {})
+                            if (isinstance(_cached_vp, dict) and _cached_vp.get("sha") == _vp_sha)
+                            else {}
+                        )
+                        _aud_sel_vp = (_p_plan.selection if (_p_plan is not None and isinstance(_p_plan.selection, dict)) else {})
+                        _aud_lm_vp = {
+                            "te": "Telugu / South Indian", "ta": "Tamil / South Indian", "kn": "Kannada / South Indian",
+                            "ml": "Malayalam / South Indian", "hi": "Hindi / Indian", "pa": "Punjabi / Indian",
+                            "bn": "Bengali / Indian", "mr": "Marathi / Indian", "gu": "Gujarati / Indian",
+                            "sa": "Indian", "es": "Latin / Hispanic", "ko": "Korean", "ja": "Japanese",
+                        }
+                        _aud_c_vp = _aud_lm_vp.get(str(_aud_sel_vp.get("language") or "").strip().lower()) or str(_aud_sel_vp.get("culture") or "").strip() or "local regional"
+                        _vl_txt_vp = str(_sh_vision_lock.get("venue_lighting") or "").strip()
+                        _fal_k_vp = provider_config().platforms["fal"].api_key.get_secret_value() if ("fal" in provider_config().platforms and provider_config().platforms["fal"].api_key) else ""
+                        _fal_h_vp = set(provider_config().platforms["fal"].media_hosts) if "fal" in provider_config().platforms else set()
+
+                        def _load_or_gen_plate(p_key: str, p_prompt: str, ref_uris_p: list[str]) -> str | None:
+                            _ex_aid_s = _vp_aids.get(p_key)
+                            if _ex_aid_s:
+                                try:
+                                    _pb = materialize(db, uuid.UUID(_ex_aid_s), row.workspace_id, root, f"venue-plate-{p_key}").read_bytes()
+                                    if len(_pb) > 10000:
+                                        return _p_data_uri(_pb, "image/png")
+                                except Exception:
+                                    pass
+                            if not _fal_k_vp:
+                                return None
+                            try:
+                                _req_vp = submit_fal(
+                                    _fal_k_vp,
+                                    "fal-ai/nano-banana/edit",
+                                    {
+                                        "prompt": p_prompt[:2200],
+                                        "image_urls": ref_uris_p,
+                                        "aspect_ratio": "16:9",
+                                        "num_images": 1,
+                                        "output_format": "png",
+                                    },
+                                )
+                                _t_vp = time.monotonic()
+                                while time.monotonic() - _t_vp < 65.0:
+                                    time.sleep(2.5)
+                                    _res_vp = poll_fal(_fal_k_vp, "fal-ai/nano-banana/edit", _req_vp)
+                                    if _res_vp and (_res_vp.get("images") or []):
+                                        _vp_f = root / f"venue-plate-{p_key}.png"
+                                        download_media(_res_vp["images"][0]["url"], _fal_h_vp, _vp_f, limit=32 * 1024 * 1024)
+                                        _vp_b = _vp_f.read_bytes()
+                                        if len(_vp_b) > 10000:
+                                            _vp_aid = uuid.uuid5(row.id, f"venue-plate-{p_key}-{_vp_sha}")
+                                            _vp_lkey = f"workspaces/{row.workspace_id}/song-videos/{row.id}/venue-plate-{p_key}-{_vp_sha}.png"
+                                            if not db.get(Asset, _vp_aid):
+                                                storage().put(_vp_lkey, _vp_b)
+                                                save_asset(db, job, _vp_f, _vp_lkey, _vp_aid, "image/png", "concert-venue-plate")
+                                            _vp_aids[p_key] = str(_vp_aid)
+                                            return _p_data_uri(_vp_b, "image/png")
+                                        break
+                            except Exception as _vp_exc:
+                                print(f"[concert-360] plate {p_key} warn: {_vp_exc!r}", flush=True)
+                            return None
+
+                        _p2_uri = _load_or_gen_plate(
+                            "reverse_arena",
+                            f"REVERSE 180-DEGREE ARENA VIEW FROM THE STAGE EDGE LOOKING OUT INTO THE AUDIENCE of this EXACT SAME concert venue (match Ref 1's EXACT lighting colors, laser beam hues, truss lighting & atmosphere: {_vl_txt_vp}). STRICTLY ZERO stage, ZERO band members, ZERO instruments in frame — show ONLY the packed multi-tier arena balconies, rafters, glowing phone flashlights, sweeping colorful laser beams from behind the camera, and thousands of ecstatic authentic {_aud_c_vp} concertgoers facing TOWARD the camera cheering & clapping! ZERO readable text.",
+                            [_concert_collage_uri],
+                        )
+                        if _p2_uri:
+                            _venue_plate_uris["reverse_arena"] = _p2_uri
+                        _p3_uri = _load_or_gen_plate(
+                            "side_wing_stage",
+                            f"45-DEGREE OFF-AXIS STAGE-WING ARCHITECTURAL VIEW OF THIS EXACT SAME CONCERT STAGE (match Ref 1's EXACT LED backdrop pattern, lighting colors, trusses, haze & stage floor: {_vl_txt_vp}), photographed from the FAR LEFT STAGE WING looking diagonally across the stage floor toward the opposite side & arena edge! Keep the stage empty/minimal silhouettes so band members can be placed cleanly on this exact 45-degree diagonal stage perspective. ZERO readable text.",
+                            [_concert_collage_uri],
+                        )
+                        if _p3_uri:
+                            _venue_plate_uris["side_wing_stage"] = _p3_uri
+                        _p4_refs = [_concert_collage_uri, _p2_uri] if _p2_uri else [_concert_collage_uri]
+                        _p4_uri = _load_or_gen_plate(
+                            "aerial_back",
+                            f"HIGH-ALTITUDE BACK-OF-ARENA AERIAL DRONE VIEW OF THIS EXACT SAME CONCERT ARENA (combine Ref 1's EXACT glowing stage & LED wall design in the far distance with Ref 2's EXACT packed arena balconies & {_aud_c_vp} crowd in the foreground! Venue palette: {_vl_txt_vp}). Camera positioned high in the back rafters looking over a massive sea of cheering {_aud_c_vp} fans & phone flashlights toward the distant glowing stage with sweeping laser shafts. ZERO readable text.",
+                            _p4_refs,
+                        )
+                        if _p4_uri:
+                            _venue_plate_uris["aerial_back"] = _p4_uri
+                        if _vp_aids:
+                            row.checkpoint = {
+                                **(row.checkpoint or {}),
+                                "concert_venue_plates": {"sha": _vp_sha, "plates": _vp_aids},
+                            }
 
                     # ── AUDIO-DRIVEN CONCERT INSTRUMENT-SYNC TIMELINE ─────────
                     # Listen to the actual generated Suno audio with Gemini 2.5 Flash Audio so EVERY
@@ -3175,26 +3511,105 @@ def song_video_job(identifier, attempt):
                                         if len(_matched_ta_uris) >= (1 if _concert_solo_member else 2):
                                             break
 
-                            if _concert_solo_member and _matched_ta_uris:
+                            # True Camera-Type-Specific Composition & Reference Ordering (ZERO Stage Hero Canvas Cloning!):
+                            # Passing the 4-person 16:9 Stage Hero image into nano-banana/edit causes it to paste foreground
+                            # performers ON TOP of the 4-person background (double people!) or copy the flat front-on angle.
+                            # Instead, use our Vision-extracted Stage Hero outfit & venue lighting text:
+                            # - `crowd`, `interior_stage`, `climax_crane` (aerial back-of-arena / rear-stage): PURE text-to-image (shot_uris=[])!
+                            # - `vocal_closeup` & `instrument`: ONLY that solo performer's 4-pose sheet (NO 4-person Stage Hero canvas!)
+                            # - `duo_chemistry`: ONLY the 2 featured performers' 4-pose sheets (NO 4-person Stage Hero canvas!)
+                            # - `wide_band` / `climax_orbit`: Stage Hero + member refs with strict instrument & angle lock!
+                            _sh_venue_txt = str(_sh_vision_lock.get("venue_lighting") or "").strip()
+                            _sh_members_map = _sh_vision_lock.get("members") if isinstance(_sh_vision_lock.get("members"), dict) else {}
+
+                            def _lookup_sh_outfit(m_name: str) -> str:
+                                ml = (m_name or "").strip().lower()
+                                if not ml or not _sh_members_map:
+                                    return ""
+                                for k_m, v_m in _sh_members_map.items():
+                                    kl = str(k_m).strip().lower()
+                                    if kl == ml or ml in kl or kl in ml:
+                                        return str(v_m or "").strip()
+                                return ""
+
+                            _is_pure_aerial_or_reverse = (
+                                _concert_cam_kind in {"crowd", "interior_stage", "climax_crane"}
+                                or (
+                                    _concert_cam_kind == "climax_orbit"
+                                    and any(k in base_p.lower() for k in ("rear-stage", "behind the band", "aerial", "drone", "back of the"))
+                                )
+                            )
+                            if _is_pure_aerial_or_reverse:
+                                # Route to the EXACT Locked 360° Venue Plate (Plate 2 Reverse Arena / Plate 4 Aerial Back)
+                                # so EVERY reverse, crowd, and aerial shot shares the EXACT SAME stadium, balconies, and lighting palette!
+                                _aud_sel_t2i = (_p_plan.selection if (_p_plan is not None and isinstance(_p_plan.selection, dict)) else {})
+                                _aud_lm_t2i = {
+                                    "te": "Telugu / South Indian", "ta": "Tamil / South Indian", "kn": "Kannada / South Indian",
+                                    "ml": "Malayalam / South Indian", "hi": "Hindi / Indian", "pa": "Punjabi / Indian",
+                                    "bn": "Bengali / Indian", "mr": "Marathi / Indian", "gu": "Gujarati / Indian",
+                                    "sa": "Indian", "es": "Latin / Hispanic", "ko": "Korean", "ja": "Japanese",
+                                }
+                                _aud_c_t2i = _aud_lm_t2i.get(str(_aud_sel_t2i.get("language") or "").strip().lower()) or str(_aud_sel_t2i.get("culture") or "").strip() or "local regional"
+                                _venue_t2i = f" EXACT VENUE & LIGHTING PALETTE (match this concert's stage): {_sh_venue_txt} ZERO readable text or letters on any screen!" if _sh_venue_txt else " ZERO readable text or letters on any screen!"
+                                if _concert_cam_kind == "crowd":
+                                    if _venue_plate_uris.get("reverse_arena"):
+                                        shot_uris = [_venue_plate_uris["reverse_arena"]]
+                                        shot_ref_meta = [("Locked 360° Reverse Arena & Cultural Crowd Plate", "location")]
+                                    else:
+                                        shot_uris = []
+                                        shot_ref_meta = []
+                                    base_p = (
+                                        f"CAMERA POSITIONED AT THE FRONT BARRICADE LOOKING OUT INTO THIS EXACT LOCKED ARENA AUDIENCE — PURE CROWD REACTION SHOT ONLY (STRICTLY ZERO stage, ZERO band members, ZERO singers, ZERO microphones, ZERO musical instruments anywhere in frame! Match Ref 1's exact arena balconies, lighting colors, and laser beams!). "
+                                        f"AUTHENTIC CULTURAL AUDIENCE MANDATE: Every cheering front-row and arena concertgoer MUST be authentic {_aud_c_t2i} young adults & families wearing natural stylish modern local/Indo-western concert attire matching {_aud_c_t2i} culture — ecstatic fans facing TOWARD the camera, smiling, singing along & clapping overhead with floating confetti!"
+                                    )
+                                elif _concert_cam_kind == "interior_stage":
+                                    if _venue_plate_uris.get("reverse_arena"):
+                                        shot_uris = [_venue_plate_uris["reverse_arena"]]
+                                        shot_ref_meta = [("Locked 360° Reverse Arena Plate", "location")]
+                                    else:
+                                        shot_uris = []
+                                        shot_ref_meta = []
+                                    base_p = (
+                                        f"UPSTAGE BEHIND-THE-BAND REVERSE ANGLE LOOKING OUT INTO THIS EXACT LOCKED ARENA CROWD (camera placed behind the band's backs looking past their dark backlit silhouettes OUT over Ref 1's exact massive cheering ocean of authentic {_aud_c_t2i} concertgoers, glowing phone flashlights, and soaring arena tiers — STRICTLY NO LED backdrop wall in front of the band, because the LED wall is behind the camera!): "
+                                        + base_p + _venue_t2i
+                                    )
+                                else:
+                                    _aer_plate = _venue_plate_uris.get("aerial_back") or _venue_plate_uris.get("reverse_arena")
+                                    if _aer_plate:
+                                        shot_uris = [_aer_plate]
+                                        shot_ref_meta = [("Locked 360° Back-of-Arena Aerial Plate", "location")]
+                                    else:
+                                        shot_uris = []
+                                        shot_ref_meta = []
+                                    base_p = (
+                                        f"BREATHTAKING ELEVATED AERIAL DRONE / BACK-OF-ARENA SWEEPING PERSPECTIVE INSIDE THIS EXACT LOCKED ARENA (match Ref 1's exact stadium architecture, lighting colors, and distant glowing stage! Camera positioned HIGH UP at the back of the packed stadium looking forward across thousands of cheering {_aud_c_t2i} audience hands & glowing phone flashlights toward the distant glowing concert stage in epic 3D depth — ONLY tiny silhouetted performers on the far stage, NEVER random close-up strangers or mismatched outfits!): "
+                                        + base_p + _venue_t2i
+                                    )
+                            elif _concert_cam_kind == "duo_chemistry" and _matched_ta_uris:
+                                for _cm_disp_d, _cm_uri_d in _matched_ta_uris[:2]:
+                                    if _cm_uri_d not in shot_uris:
+                                        shot_uris.append(_cm_uri_d)
+                                        shot_ref_meta.append((f"{_cm_disp_d} (DUO 2-SHOT SUBJECT — Face Likeness ONLY)", "character"))
+                            elif _concert_solo_member and _matched_ta_uris:
                                 _cm_disp0, _cm_uri0 = _matched_ta_uris[0]
                                 shot_uris.append(_cm_uri0)
-                                shot_ref_meta.append((f"{_cm_disp0} (PRIMARY SOLO SUBJECT — 3-Angle Face Reference)", "character"))
-                                shot_uris.append(_concert_collage_uri)
-                                shot_ref_meta.append(("Concert Stage & Band Cast Contact Sheet", "concert_collage"))
+                                shot_ref_meta.append((f"{_cm_disp0} (PRIMARY SOLO SUBJECT — Face Likeness ONLY)", "character"))
                             else:
-                                shot_uris.append(_concert_collage_uri)
-                                shot_ref_meta.append(("Concert Stage & Band Cast Contact Sheet", "concert_collage"))
-                                # For wide/full-band shots where no single member matched, still attach member face refs
-                                # (up to 3 total refs) so Nano Banana NEVER invents different characters on the final wide shot!
-                                _attach_list = _matched_ta_uris if _matched_ta_uris else [
-                                    (_cm_disp, _cm_uri) for _, _, _cm_disp, _cm_uri in _concert_member_turnarounds[:2]
-                                ]
-                                for _cm_disp, _cm_uri in _attach_list:
-                                    if _cm_uri not in shot_uris:
-                                        shot_uris.append(_cm_uri)
-                                        shot_ref_meta.append((f"{_cm_disp} (3-Angle Studio Reference)", "character"))
-                                        if len(shot_uris) >= 3:
-                                            break
+                                # For wide_band (Stage-Left/Right Wing 45° diagonals) and climax_orbit:
+                                # Anchor to Plate 3 (Locked 45° Side-Wing Stage Plate) + individual band member 4-pose sheets
+                                # so the EXACT SAME stage, LED wall, and lighting palette stay 100% locked while rotating 45° off-axis!
+                                if _venue_plate_uris.get("side_wing_stage"):
+                                    shot_uris.append(_venue_plate_uris["side_wing_stage"])
+                                    shot_ref_meta.append(("Locked 360° 45-Degree Side-Wing Stage Plate", "location"))
+                                if _concert_member_turnarounds:
+                                    _max_mem_wb = 3 if shot_uris else 4
+                                    for _, _, _cm_disp, _cm_uri in _concert_member_turnarounds[:_max_mem_wb]:
+                                        if _cm_uri not in shot_uris:
+                                            shot_uris.append(_cm_uri)
+                                            shot_ref_meta.append((f"{_cm_disp} (Face Likeness ONLY — wear Stage Hero outfit)", "character"))
+                                elif not shot_uris:
+                                    shot_uris.append(_concert_collage_uri)
+                                    shot_ref_meta.append(("Concert Stage & Band Cast Contact Sheet", "concert_collage"))
                         elif len(_p_by_char_uris) >= 2:
                             _low_p = base_p.lower()
                             for _toks_c, _uri_c, _label_c, _is_asset_c in _p_by_char_uris:
@@ -3222,14 +3637,26 @@ def song_video_job(identifier, attempt):
                                         _ref_labels.append(
                                             f"Ref {_r_idx}={_r_name} (EXACT locked vehicle/object architecture, silhouette, carved structure & materials — keep identical across every shot, illuminated naturally by scene light)"
                                         )
+                                    elif _r_kind == "concert_venue_only":
+                                        _ref_labels.append(
+                                            f"Ref {_r_idx}={_r_name} (VENUE COLOR & LIGHTING PALETTE ONLY — shoot a BRAND-NEW reverse-angle cheering arena crowd / overhead concert laser / phone-flashlights shot inside THIS exact venue! DO NOT copy Ref {_r_idx}'s front-on wide band lineup; keep ZERO text on LED walls!)"
+                                        )
                                     elif _r_kind == "concert_collage":
-                                        if _concert_solo_member:
+                                        if _concert_solo_member and _concert_cam_kind == "vocal_closeup":
                                             _ref_labels.append(
-                                                f"Ref {_r_idx}={_r_name} (LIVE MULTI-CAM STAGE POSITION, OUTFIT, EYEWEAR & VENUE LOCK — keep ALL band members, eyewear/glasses state, and instruments at their EXACT SAME stage positions, outfits, and venue from Ref {_r_idx}! Move ONLY the broadcast camera to zoom in tightly (85mm f/1.4 chest-up / waist-up close-up) onto {_concert_solo_member} right at their exact spot on stage, with the OTHER band members softly blurred in shallow bokeh behind/beside them. STRICT ZERO-CLONING RULE: Depict ONLY ONE SINGLE instance of {_concert_solo_member} AND ONLY ONE instance of their instrument/stand in the entire photograph — NEVER leave a second duplicate copy of {_concert_solo_member} or an empty duplicate keyboard/drum stand in the background behind themselves! Keep exact glasses/no-glasses state identical to Ref {_r_idx}. Strictly NO collage borders or frames!)"
+                                                f"Ref {_r_idx}={_r_name} (OUTFIT, EYEWEAR & STAGE BOKEH COLOR REFERENCE ONLY — dress {_concert_solo_member} in their EXACT outfit & eyewear from Ref {_r_idx}, but DO NOT copy Ref {_r_idx}'s wide front-on framing! Shoot a BRAND-NEW tight 85mm f/1.4 chest-up / head-and-shoulders 3/4-angle close-up on {_concert_solo_member} with creamy, HEAVILY OUT-OF-FOCUS bokeh concert lasers & soft defocused silhouettes behind them! Hold the handheld microphone SLIGHTLY BELOW THE CHIN so {_concert_solo_member}'s lips and mouth are 100% unobstructed and crystal-clear for lip-sync! ZERO cloned duplicate people, ZERO readable text!)"
+                                            )
+                                        elif _concert_cam_kind == "duo_chemistry":
+                                            _ref_labels.append(
+                                                f"Ref {_r_idx}={_r_name} (STRICT OUTFIT, INSTRUMENT COLOR & STAGE BOKEH LOCK — dress ONLY the featured band members from Ref 1..N in their EXACT Stage Hero concert outfits from Ref {_r_idx} (STRICTLY NEVER leak casual t-shirts or studio pose-sheet clothes!) and keep their EXACT Stage Hero instrument color/finish, but DO NOT copy Ref {_r_idx}'s wide 4-person lineup! Shoot a BRAND-NEW dynamic 50mm f/1.8 interactive shot of these performers jamming together on stage with heavily blurred bokeh stage lights behind them; STRICT ZERO-CLONING!)"
+                                            )
+                                        elif _concert_solo_member:
+                                            _ref_labels.append(
+                                                f"Ref {_r_idx}={_r_name} (STRICT OUTFIT, INSTRUMENT COLOR, EYEWEAR & STAGE BOKEH LOCK — dress {_concert_solo_member} in their EXACT Stage Hero outfit, eyewear, and EXACT SAME instrument color/finish/body-shape from Ref {_r_idx} (NEVER change guitar/instrument color!), but DO NOT copy Ref {_r_idx}'s wide front-on stage layout! Shoot a BRAND-NEW dynamic 85mm f/1.8 45-degree side-angle medium close-up focused tightly on {_concert_solo_member} and their hands playing their instrument, with heavily blurred shallow-DOF bokeh stage lights behind them! STRICT ZERO-CLONING RULE: ONLY ONE single instance of {_concert_solo_member} and ONE instrument in the frame — NEVER paste a foreground copy on top of the wide band shot!)"
                                             )
                                         else:
                                             _ref_labels.append(
-                                                f"Ref {_r_idx}={_r_name} (STRICT BAND IDENTITY, OUTFIT, INSTRUMENT & VENUE LOCK — depict the EXACT SAME {len(_concert_member_turnarounds) or '4'} band members from Ref {_r_idx} wearing their EXACT SAME Stage Hero outfits and playing their EXACT SAME instruments — NEVER invent new people, NEVER add extra musicians, NEVER swap outfits! Capture them from a slightly angled front-3/4 low-angle concert pit camera with dramatic lighting and cheering crowd foreground so every band member's face and outfit stays 100% recognizable from Ref {_r_idx}; strictly NO collage borders, NO frames!)"
+                                                f"Ref {_r_idx}={_r_name} (STRICT BAND COUNT, OUTFIT, INSTRUMENT COLOR & VENUE LOCK — depict STRICTLY ONLY the EXACT {len(_concert_member_turnarounds) or '4'} cast band members from Ref {_r_idx} wearing their EXACT SAME Stage Hero outfits and playing their EXACT SAME colored instruments — STRICTLY ZERO extra uncast background drummers, bassists, or extra musicians! Frame at a crisp medium-wide low-angle diagonal 3/4 pit/crane angle so every band member's face stays sharp, well-lit, and undistorted (NEVER a tiny distant flat horizontal lineup where faces smear!); strictly NO collage borders, NO text on LED walls!)"
                                             )
                                     elif _r_kind == "location":
                                         _ref_labels.append(
@@ -3247,29 +3674,110 @@ def song_video_job(identifier, attempt):
                                     else ""
                                 )
                                 _concert_physics_guard = (
-                                    " PHYSICAL GRAVITY & ZERO-TEXT GUARD: Every keyboard, synthesizer, and DJ deck MUST rest solidly on a heavy matte-black metal X-stand or DJ table with visible legs planted firmly on the stage floor — NEVER floating or hanging in mid-air! "
+                                    " PHYSICAL GRAVITY, LIVE-STAGE HARDWARE & ZERO-TEXT GUARD: Every keyboard, synthesizer, and DJ deck MUST rest solidly on a heavy matte-black metal X-stand or DJ table with visible legs planted firmly on the stage floor — NEVER floating or hanging in mid-air! "
                                     "Every carried dhol, thavil, or guitar MUST have a visible thick shoulder strap or sturdy floor stand — NEVER floating in air! "
+                                    "Include authentic live-concert grounding details: matte-black stage floor wedge monitors along the front lip, subtle mic/guitar cables, discreet in-ear monitors (IEMs), atmospheric stage haze catching hot rim-light, and natural concert skin sheen under spotlights (never plastic/airbrushed!). "
+                                    "OPTICAL ANAMORPHIC CINEMA GLASS: Shot on ARRI Alexa 35 with anamorphic lenses — subtle warm highlight halation around LED walls and delicate horizontal anamorphic lens streak flares from sweeping spotlights. "
                                     "STRICTLY ZERO readable text, ZERO letters/scripts on LED walls, and ZERO brand logos (no Pioneer, Yamaha, Roland, etc. — pure unbranded matte-black gear)."
                                     if _is_concert_prod
                                     else ""
                                 )
+                                _aud_sel = (_p_plan.selection if (_p_plan is not None and isinstance(_p_plan.selection, dict)) else {})
+                                _aud_lang_map = {
+                                    "te": "Telugu / South Indian",
+                                    "ta": "Tamil / South Indian",
+                                    "kn": "Kannada / South Indian",
+                                    "ml": "Malayalam / South Indian",
+                                    "hi": "Hindi / Indian",
+                                    "pa": "Punjabi / Indian",
+                                    "bn": "Bengali / Indian",
+                                    "mr": "Marathi / Indian",
+                                    "gu": "Gujarati / Indian",
+                                    "sa": "Indian",
+                                    "es": "Latin / Hispanic",
+                                    "ko": "Korean",
+                                    "ja": "Japanese",
+                                }
+                                _aud_cult_raw = str(_aud_sel.get("culture") or "").strip()
+                                _aud_lang_code = str(_aud_sel.get("language") or "").strip().lower()
+                                _aud_cult_lbl = (
+                                    f"{_aud_lang_map.get(_aud_lang_code, '')} ({_aud_cult_raw})".strip(" ()")
+                                    if (_aud_lang_map.get(_aud_lang_code) and _aud_cult_raw and _aud_cult_raw.lower() not in _aud_lang_map.get(_aud_lang_code, "").lower())
+                                    else (_aud_lang_map.get(_aud_lang_code) or _aud_cult_raw or "local regional")
+                                )
                                 _solo_framing_prefix = (
-                                    f"LIVE BROADCAST CAMERA ZOOM ON {_concert_solo_member} AT THEIR EXACT STAGE POSITION (85mm f/1.4 tight chest-up/waist-up close-up on {_concert_solo_member} right where they stand in the Stage Hero — keep the rest of the band softly blurred in shallow bokeh at their real stage spots, NEVER an empty stage!): "
-                                    if _concert_solo_member
+                                    f"TIGHT 85mm f/1.4 SHALLOW-DOF VOCAL CLOSE-UP ON {_concert_solo_member} (head-and-shoulders / chest-up 3/4 angle, handheld mic held slightly below chin so mouth & lips are 100% visible, creamy heavily blurred bokeh concert lasers behind, NEVER a wide full-band stage shot! MANDATORY OUTFIT OVERRIDE: IGNORE the plain black/casual studio shirt in the 4-pose Ref 1 sheet — dress {_concert_solo_member} in their EXACT glamorous concert Stage Hero outfit from Ref 2!): "
+                                    if (_concert_solo_member and _concert_cam_kind == "vocal_closeup")
+                                    else (
+                                        f"DYNAMIC 85mm f/1.8 SIDE-ANGLE INSTRUMENT CLOSE-UP ON {_concert_solo_member} (tight waist-up / hands-on-instrument angle with heavily out-of-focus bokeh stage lights behind, NEVER a wide full-band stage shot and NEVER cloning {_concert_solo_member} in the background! MANDATORY OUTFIT OVERRIDE: STRICTLY IGNORE the plain black/gray studio shirt/sweater in the 4-pose Ref 1 sheet — dress {_concert_solo_member} in their EXACT glamorous concert Stage Hero outfit & instrument color from Ref 2!): "
+                                        if _concert_solo_member
+                                        else (
+                                            "LIVE 2-SHOT STAGE CHEMISTRY (dynamic 50mm f/1.8 two-shot of two band members interacting, jamming & smiling together on stage with creamy bokeh concert lasers behind — ONLY the 2 featured members in sharp focus, ZERO cloning! MANDATORY OUTFIT OVERRIDE: IGNORE the plain studio pose-sheet clothes in Ref 1..2 — dress them in their EXACT glamorous Stage Hero concert outfits from the Stage Hero ref!): "
+                                            if _concert_cam_kind == "duo_chemistry"
+                                            else (
+                                                f"UPSTAGE BEHIND-THE-BAND REVERSE ANGLE LOOKING OUT INTO THE 20,000-SEAT ARENA CROWD (camera placed behind the band's backs looking past their backlit silhouettes OUT over the massive cheering ocean of authentic {_aud_cult_lbl} concertgoers, glowing phone flashlights, and soaring arena tiers — STRICTLY NO LED backdrop wall in front of the band, because the LED wall is behind the camera!): "
+                                                if _concert_cam_kind == "interior_stage"
+                                                else (
+                                                    f"CAMERA POSITIONED AT THE STAGE EDGE LOOKING OUT INTO THE ARENA AUDIENCE (strictly NO stage or band behind the crowd — behind the fans are ONLY the glowing arena balconies, dark rafters, phone flashlights, and colorful stage laser beams shooting from BEHIND the camera onto the fans' faces! AUTHENTIC CULTURAL AUDIENCE MANDATE: Every cheering front-row and arena concertgoer MUST be authentic {_aud_cult_lbl} young adults & families wearing natural stylish modern local/Indo-western concert attire matching {_aud_cult_lbl} culture — ecstatic fans facing TOWARD the camera/stage, smiling, singing along & clapping overhead with floating confetti): "
+                                                    if _concert_cam_kind == "crowd"
+                                                    else (
+                                                        f"BRAND-NEW ELEVATED AERIAL / BACK-OF-ARENA DRONE PERSPECTIVE (STRICTLY DO NOT copy Ref 1's flat front-on eye-level stage lineup! Position the camera HIGH UP in the arena rafters or at the back of the stadium looking across thousands of cheering {_aud_cult_lbl} audience hands, glowing phone flashlights & laser beams toward the glowing concert stage in dramatic depth! Keep every band member with ONLY their exact Stage Hero instrument — singers hold ONLY microphones!): "
+                                                        if _concert_cam_kind == "climax_crane"
+                                                        else (
+                                                            f"BRAND-NEW OFF-AXIS DRAMATIC 3/4 ELEVATED OR REAR-STAGE ORBIT ANGLE (STRICTLY DO NOT copy Ref 1's flat front-on symmetrical stage lineup! Shoot from a bold sweeping side/rear/elevated orbit perspective with the cheering {_aud_cult_lbl} crowd & sweeping laser shafts in dramatic 3D depth! Keep every band member with ONLY their exact Stage Hero instrument — singers hold ONLY microphones!): "
+                                                            if _concert_cam_kind == "climax_orbit"
+                                                            else (
+                                                                "BRAND-NEW OFF-AXIS 45-DEGREE STAGE-WING DIAGONAL CAMERA ANGLE (STRICTLY DO NOT copy Ref 1's flat front-on symmetrical lineup! Physically place the camera ON THE LEFT OR RIGHT SIDE WING OF THE STAGE looking diagonally across the band in deep foreground-to-background perspective! STRICT INSTRUMENT-TO-PERSON LOCK: Every band member MUST hold/play ONLY their EXACT locked instrument from Ref 1 — lead singers hold ONLY handheld microphones and NEVER play guitars, keyboards, or drums!): "
+                                                                if _concert_cam_kind == "wide_band"
+                                                                else ""
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                                _has_char_sheet_ref = any(_rk == "character" for _, _rk in shot_ref_meta)
+                                _anti_sheet_prefix = (
+                                    "SINGLE CONTINUOUS FULL-BLEED 16:9 CINEMA FRAME ONLY (STRICTLY NEVER output a multi-pose turnaround sheet, split-screen, white/gray studio backdrop, or the same actor cloned side-by-side!): "
+                                    if _has_char_sheet_ref
                                     else ""
                                 )
+                                _sh_lock_clause = ""
+                                if _is_concert_prod and _sh_vision_lock:
+                                    _sh_parts_c: list[str] = []
+                                    if _concert_solo_member:
+                                        _mo = _lookup_sh_outfit(_concert_solo_member)
+                                        if _mo:
+                                            _sh_parts_c.append(f"EXACT LOCKED CONCERT OUTFIT & INSTRUMENT FOR {_concert_solo_member} (IGNORE plain studio shirt in Ref 1!): {_mo}")
+                                    elif _concert_cam_kind == "duo_chemistry" and _fm_list:
+                                        for _dm in _fm_list[:2]:
+                                            _mo = _lookup_sh_outfit(_dm)
+                                            if _mo:
+                                                _sh_parts_c.append(f"{_dm} MUST wear & hold: {_mo}")
+                                    elif _sh_members_map:
+                                        _sh_parts_c.append(
+                                            "EXACT PER-MEMBER OUTFIT & INSTRUMENT LOCK: "
+                                            + "; ".join(f"{k}: {v}" for k, v in _sh_members_map.items())
+                                        )
+                                    if _sh_venue_txt:
+                                        _sh_parts_c.append(f"EXACT CONCERT VENUE LIGHTING & BOKEH PALETTE: {_sh_venue_txt}")
+                                    if _sh_parts_c:
+                                        _sh_lock_clause = " " + " | ".join(_sh_parts_c) + "."
                                 ref_tail = (
-                                    f" [Identity lock: {'; '.join(_ref_labels)}. "
+                                    f" [Identity lock: {'; '.join(_ref_labels)}.{_sh_lock_clause} "
                                     f"Depict ONLY ONE single instance of each character in the scene — never duplicate a figure from a multi-angle reference sheet. "
                                     f"Render the exact live-action pose, costume, lighting, and environment described above.{_asset_rule}{_concert_physics_guard}]"
                                 )
                             else:
+                                _anti_sheet_prefix = ""
                                 _solo_framing_prefix = ""
                                 ref_tail = (
                                     " [Use reference for facial likeness of ONE single figure only — never duplicate a person from a reference sheet; "
                                     "render the exact live-action pose, costume, lighting, and environment described above.]"
                                 )
-                            p_txt = _solo_framing_prefix + base_p + ref_tail
+                            p_txt = _anti_sheet_prefix + _solo_framing_prefix + base_p + ref_tail
                             _img_ov_m = str(_p_img_model_overrides.get(str(pos_i)) or "").strip().lower()
                             _eff_eng = _img_ov_m if _img_ov_m in {"imagen4", "gemini", "gemini_pro", "flux", "z_image"} else (_p_engine or "gemini")
                             if _img_ov_m in {"imagen4", "gemini", "gemini_pro", "flux", "z_image"}:
@@ -3473,11 +3981,64 @@ def song_video_job(identifier, attempt):
                         # Cinema Quality Gate: anatomy, pasted studio poses, architectural/wall continuity, wardrobe color drift
                         if pos_i not in qa_retried:
                             try:
+                                _qa_sp_hint = _p_prompts[pos_i] if pos_i < len(_p_prompts) else ""
+                                _ci_qa_w = _concert_inst_timeline[pos_i] if (0 <= pos_i < len(_concert_inst_timeline) and isinstance(_concert_inst_timeline[pos_i], dict)) else None
+                                if _ci_qa_w:
+                                    _ci_ct = str(_ci_qa_w.get("camera_type") or "").strip().lower()
+                                    _ci_fms = ", ".join(str(x) for x in (_ci_qa_w.get("featured_members") or []))
+                                    _outfit_lock_qa = (
+                                        "MANDATORY STAGE HERO OUTFIT LOCK (compare Image 2 against Stage Hero Image 1): "
+                                        "REJECT (pass=false) if the featured performer in Image 2 is wearing a plain black/gray casual studio casting t-shirt or plain long-sleeve sweater instead of their exact glamorous Stage Hero concert outfit shown in Image 1! "
+                                        if (_is_concert_prod and _concert_collage_bytes and _ci_ct not in {"crowd", "interior_stage"})
+                                        else ""
+                                    )
+                                    if _ci_ct == "vocal_closeup":
+                                        _qa_sp_hint = (
+                                            f"MANDATORY CLOSE-UP FRAMING CHECK: This shot MUST be a tight 85mm chest-up / head-and-shoulders solo vocal close-up of {_ci_fms or 'the featured singer'} holding a mic! "
+                                            f"REJECT (pass=false) if the image is a wide full-stage shot showing 3+ full-body band members in a lineup instead of a tight close-up! "
+                                            f"{_outfit_lock_qa}"
+                                            f"{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                        )
+                                    elif _ci_ct == "instrument" and _ci_fms:
+                                        _qa_sp_hint = (
+                                            f"MANDATORY SOLO INSTRUMENT FRAMING CHECK: This shot MUST be a focused medium close-up on {_ci_fms} playing their instrument — "
+                                            f"REJECT (pass=false) if it shows a distant flat 4-person wide band lineup! "
+                                            f"{_outfit_lock_qa}"
+                                            f"{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                        )
+                                    elif _ci_ct == "duo_chemistry" and _ci_fms:
+                                        _qa_sp_hint = (
+                                            f"MANDATORY 2-SHOT DUO FRAMING CHECK: This shot MUST be an intimate 50mm 2-shot of ONLY {_ci_fms} interacting on stage — "
+                                            f"REJECT (pass=false) if it shows a flat front-on wide 4-person band lineup copying Stage Hero Image 1! "
+                                            f"{_outfit_lock_qa}"
+                                            f"{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                        )
+                                    elif _ci_ct in {"climax_crane", "climax_orbit"}:
+                                        _qa_sp_hint = (
+                                            f"MANDATORY NEW CAMERA ANGLE CHECK (compare Image 2 vs Stage Hero Image 1): This shot MUST be a dramatically different elevated aerial drone, back-of-arena, rear-stage, or 3/4 orbit angle — "
+                                            f"REJECT (pass=false) if Image 2 is a near-identical flat eye-level front-on copy of Stage Hero Image 1! "
+                                            f"{_outfit_lock_qa}"
+                                            f"{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                        )
+                                    elif _ci_ct == "wide_band":
+                                        _qa_sp_hint = (
+                                            f"MANDATORY STAGE-WING ANGLE & INSTRUMENT LOCK CHECK (compare Image 2 vs Stage Hero Image 1): "
+                                            f"REJECT (pass=false) if any singer swapped instruments (e.g. lead singer holding a guitar/drum instead of a mic) OR if Image 2 is a flat symmetrical front-on copy when a 45-degree stage-left/right wing diagonal was requested! "
+                                            f"{_outfit_lock_qa}"
+                                            f"{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                        )
+                                    elif _outfit_lock_qa:
+                                        _qa_sp_hint = f"{_outfit_lock_qa}{_ci_qa_w.get('image_prompt') or _qa_sp_hint}"
+                                _effective_qa_anchor = (
+                                    _concert_collage_bytes
+                                    if (_is_concert_prod and _concert_collage_bytes)
+                                    else (_qa_anchor_bytes if pos_i > 0 else None)
+                                )
                                 _qa_ok, _qa_issue = _vision_anatomy_qa(
                                     img_bytes,
                                     0,
-                                    _qa_anchor_bytes if pos_i > 0 else None,
-                                    scene_prompt=_p_prompts[pos_i] if pos_i < len(_p_prompts) else "",
+                                    _effective_qa_anchor,
+                                    scene_prompt=_qa_sp_hint,
                                 )
                                 qa_report[str(pos_i)] = {"ok": bool(_qa_ok), "issue": str(_qa_issue or "")[:200], "retried": False}
                                 if not _qa_ok:
@@ -4181,6 +4742,359 @@ def song_video_job(identifier, attempt):
                         db.commit()
                         return {"clips_ready": True, "clip_count": len(clips)}
                     clips = lipsync_step(db, row, job, root, clips)
+                # ── VIDEO-STAGE CAMERA CHOREOGRAPHY ENGINE (CONCERTS ONLY) ──
+                # Build all YPP-safe choreographed broadcast cuts (supersampled virtual camera moves,
+                # 5-Act lighting progression, and vocal-isolated Suno lip-sync) RIGHT HERE in Video Clips
+                # so the user can preview every final cut BEFORE Assemble 4K — keeping Assemble 4K 100% dumb!
+                _opts_vc = row.payload.get("options") or {}
+                _plan_vc = db.scalar(
+                    select(CreativePlan)
+                    .where(CreativePlan.song_id == row.song_id, CreativePlan.workspace_id == row.workspace_id)
+                    .order_by(CreativePlan.created_at.desc())
+                )
+                _sel_vc = (_plan_vc.selection if (_plan_vc and isinstance(_plan_vc.selection, dict)) else {})
+                _is_concert_vc = str(_opts_vc.get("production_format") or _sel_vc.get("production_format") or "").strip().lower() == "concert"
+                _mc_mode_vc = str(_opts_vc.get("concert_edit_mode") or _sel_vc.get("concert_edit_mode") or "standard").strip().lower()
+                _mc_edl_vc = (
+                    (_plan_vc.checkpoint or {}).get("multicam_broadcast_edl")
+                    if (_plan_vc and isinstance(_plan_vc.checkpoint, dict))
+                    else None
+                )
+                _ci_tl_vc = (
+                    (_plan_vc.checkpoint or {}).get("concert_instrument_timeline")
+                    if (_plan_vc and isinstance(_plan_vc.checkpoint, dict))
+                    else None
+                )
+                if (
+                    _is_concert_vc
+                    and _mc_mode_vc == "multicam_broadcast"
+                    and isinstance(_mc_edl_vc, list)
+                    and len(_mc_edl_vc) >= 4
+                    and isinstance(_ci_tl_vc, list)
+                    and len(_ci_tl_vc) >= 4
+                    and len(clips) >= 4
+                ):
+                    _clip_asset_by_pos = {int(c.position): db.get(Asset, c.asset_id) for c in clips}
+                    _clip_sha_by_pos = {
+                        int(c.position): (getattr(_clip_asset_by_pos.get(int(c.position)), "checksum", "") or str(c.asset_id))
+                        for c in clips
+                    }
+                    _master_sig = hashlib.sha256(
+                        ("|".join(f"{p}:{_clip_sha_by_pos[p]}" for p in sorted(_clip_sha_by_pos)) + f"|{len(_mc_edl_vc)}").encode()
+                    ).hexdigest()[:16]
+                    _existing_choreo = (row.checkpoint or {}).get("choreographed_cuts")
+                    _pp_approved = bool((row.checkpoint or {}).get("post_processing_approved") or (row.checkpoint or {}).get("lipsync_approved") or (row.checkpoint or {}).get("assemble_approved"))
+                    if (
+                        _pp_approved
+                        and (
+                            (row.checkpoint or {}).get("choreographed_master_sig") != _master_sig
+                            or not isinstance(_existing_choreo, list)
+                            or len(_existing_choreo) < 4
+                        )
+                    ):
+                        try:
+                            from musicstudio.concert_choreography import build_choreographed_broadcast_cuts
+
+                            _master_paths_vc = [
+                                materialize(db, c.asset_id, row.workspace_id, root, f"master-cam-{c.position}")
+                                for c in clips
+                            ]
+                            _sv_aud_vc = db.get(SongVersion, row.song_version_id) if row.song_version_id else None
+                            _aud_path_vc = (
+                                materialize(db, _sv_aud_vc.asset_id, row.workspace_id, root, "choreo-suno-audio")
+                                if (_sv_aud_vc and _sv_aud_vc.asset_id)
+                                else None
+                            )
+                            _cache_root_vc = Path("/media/_studio_cache") / str(row.id)
+                            _choreo_dir = root / "choreo-stage3"
+                            _choreo_t0_dt = datetime.now(timezone.utc)
+                            _choreo_t0_m = time.monotonic()
+                            _est_ls_cnt = sum(1 for _e in _mc_edl_vc if isinstance(_e, dict) and (_e.get("needs_lipsync") or _e.get("camera_type") == "vocal_closeup"))
+                            _est_choreo_only_s = max(25, len(_mc_edl_vc) * 7)
+                            _est_ls_only_s = max(20, _est_ls_cnt * 22)
+                            _est_ls_usd = round(_est_ls_cnt * 0.014, 2)
+                            _est_choreo_s = _est_choreo_only_s + _est_ls_only_s
+                            _pp_steps_live: list[dict] = [
+                                {
+                                    "step": 1,
+                                    "key": "camera_choreography",
+                                    "label": f"Local Camera Choreography ({len(_mc_edl_vc)} Broadcast Cuts · $0.00)",
+                                    "status": "running",
+                                    "model": "FFmpeg 2560x1440 ($0.00)",
+                                    "started_at": _choreo_t0_dt.isoformat(),
+                                    "finished_at": None,
+                                    "duration_seconds": None,
+                                    "estimated_max_seconds": _est_choreo_only_s,
+                                    "summary": f"Slicing {len(_mc_edl_vc)} virtual-camera cuts (push-in, pan, punch-in, 5-act lighting) from {len(clips)} master clips...",
+                                    "error": "",
+                                },
+                                {
+                                    "step": 2,
+                                    "key": "kling_lipsync",
+                                    "label": f"Kling LipSync ({_est_ls_cnt} Vocal Close-Ups · ~${_est_ls_usd:.2f})",
+                                    "status": "pending",
+                                    "model": "fal-ai/kling-video/lipsync/audio-to-video",
+                                    "started_at": None,
+                                    "finished_at": None,
+                                    "duration_seconds": None,
+                                    "estimated_max_seconds": _est_ls_only_s,
+                                    "summary": f"Waiting for Step 1 to finish before lip-syncing {_est_ls_cnt} vocal close-up cuts to isolated Suno vocals.",
+                                    "error": "",
+                                },
+                            ]
+
+                            def _save_pp_steps() -> None:
+                                row.checkpoint = {
+                                    **(row.checkpoint or {}),
+                                    "post_processing_steps": [dict(s) for s in _pp_steps_live],
+                                }
+                                db.commit()
+
+                            def _on_pp_step(step_key: str, st: str, info_d: dict) -> None:
+                                now_iso = datetime.now(timezone.utc).isoformat()
+                                if step_key == "choreo":
+                                    s1 = _pp_steps_live[0]
+                                    s1["status"] = st
+                                    if st == "running":
+                                        if not s1.get("started_at"):
+                                            s1["started_at"] = now_iso
+                                        if info_d.get("done") is not None:
+                                            _d_c = int(info_d.get("done") or 0)
+                                            _t_c = int(info_d.get("total_cuts") or len(_mc_edl_vc))
+                                            s1["summary"] = f"Rendering broadcast cuts ({_d_c}/{_t_c}) locally ($0.00)..."
+                                    else:
+                                        s1["finished_at"] = now_iso
+                                        s1["duration_seconds"] = info_d.get("duration_seconds")
+                                        if st == "completed":
+                                            _rc_n = int(info_d.get("reused_cuts") or 0)
+                                            _nr_n = int(info_d.get("newly_rendered") or 0)
+                                            if _rc_n > 0 and _nr_n == 0:
+                                                s1["summary"] = f"Skipped — reused all {_rc_n} existing broadcast cuts ($0.00)."
+                                            elif _rc_n > 0:
+                                                s1["summary"] = f"Rendered {_nr_n} missing cuts + reused {_rc_n} existing ($0.00)."
+                                            else:
+                                                s1["summary"] = f"Rendered {info_d.get('rendered_cuts', len(_mc_edl_vc))} supersampled broadcast cuts locally ($0.00)."
+                                        elif info_d.get("error"):
+                                            s1["error"] = str(info_d["error"])
+                                elif step_key == "lipsync":
+                                    s2 = _pp_steps_live[1]
+                                    s2["status"] = st
+                                    if info_d.get("model"):
+                                        s2["model"] = str(info_d["model"])
+                                    if st == "running":
+                                        if not s2.get("started_at"):
+                                            s2["started_at"] = now_iso
+                                        if info_d.get("done") is not None:
+                                            _d_l = int(info_d.get("done") or 0)
+                                            _p_l = int(info_d.get("planned") or _est_ls_cnt)
+                                            s2["summary"] = f"Lip-syncing vocal close-ups ({_d_l}/{_p_l} done)..."
+                                        else:
+                                            s2["summary"] = f"Lip-syncing {info_d.get('planned', _est_ls_cnt)} vocal close-ups to vocal-formant-isolated Suno audio..."
+                                    else:
+                                        s2["finished_at"] = now_iso
+                                        s2["duration_seconds"] = info_d.get("duration_seconds")
+                                        done_n = int(info_d.get("done") or 0)
+                                        plan_n = int(info_d.get("planned") or _est_ls_cnt)
+                                        reused_ls_n = int(info_d.get("reused") or 0)
+                                        if st == "completed":
+                                            if reused_ls_n >= plan_n and plan_n > 0:
+                                                s2["summary"] = f"Skipped — reused all {reused_ls_n} already lip-synced vocal cuts ($0.00)."
+                                            else:
+                                                _new_ls_n = max(0, done_n - reused_ls_n)
+                                                s2["summary"] = f"Lip-synced {done_n}/{plan_n} vocal close-ups ({_new_ls_n} new · ~${_new_ls_n * 0.014:.2f})."
+                                        if info_d.get("error"):
+                                            s2["error"] = str(info_d["error"])
+                                _save_pp_steps()
+
+                            # Idempotency: materialize any already-created choreographed cuts whose source master clip hasn't changed
+                            _choreo_dir.mkdir(parents=True, exist_ok=True)
+                            _existing_cuts_map: dict[int, dict] = {}
+                            _clip_aid_by_pos = {int(c.position): str(c.asset_id) for c in clips}
+                            if isinstance(_existing_choreo, list):
+                                for _ec in _existing_choreo:
+                                    if not isinstance(_ec, dict) or not _ec.get("asset_id"):
+                                        continue
+                                    try:
+                                        _ec_idx = int(_ec.get("cut_index") or 0)
+                                        _ec_aid = uuid.UUID(str(_ec["asset_id"]))
+                                        _ec_ci = int(_ec.get("camera_index") or 0)
+                                        # Only reuse if cut asset exists AND source master clip wasn't recreated (check content hash AND timestamp!)
+                                        _ec_src_aid = str(_ec.get("source_master_asset_id") or "")
+                                        if _ec_src_aid and _clip_aid_by_pos.get(_ec_ci) and _ec_src_aid != _clip_aid_by_pos.get(_ec_ci):
+                                            continue
+                                        _ec_src_sha = str(_ec.get("source_master_checksum") or "")
+                                        _cur_src_sha = _clip_sha_by_pos.get(_ec_ci, "")
+                                        if _ec_src_sha and _cur_src_sha and _ec_src_sha != _cur_src_sha:
+                                            continue
+                                        _cut_asset_obj = db.get(Asset, _ec_aid)
+                                        if not _cut_asset_obj:
+                                            continue
+                                        _master_asset_obj = _clip_asset_by_pos.get(_ec_ci)
+                                        if (
+                                            not _ec_src_sha
+                                            and _master_asset_obj is not None
+                                            and getattr(_master_asset_obj, "created_at", None) is not None
+                                            and getattr(_cut_asset_obj, "created_at", None) is not None
+                                            and _master_asset_obj.created_at > _cut_asset_obj.created_at
+                                        ):
+                                            # Master clip was recreated after this cut was rendered -> force rebuild of this cut!
+                                            continue
+                                        _ec_path = materialize(db, _ec_aid, row.workspace_id, _choreo_dir, f"choreo-cut-{_ec_idx:03d}")
+                                        if _ec_path.exists() and _ec_path.stat().st_size > 15000:
+                                            _existing_cuts_map[_ec_idx] = {
+                                                "path": _ec_path,
+                                                "lipsynced": bool(_ec.get("lipsynced")),
+                                            }
+                                    except Exception:
+                                        continue
+
+                            # Live per-cut persistence map so every cut flips Pending -> Ready / Lip-Syncing... -> Lip-Sync ✓ in real time!
+                            _live_cuts_by_idx: dict[int, dict] = {}
+                            if isinstance(_existing_choreo, list):
+                                for _ec_init in _existing_choreo:
+                                    if isinstance(_ec_init, dict) and _ec_init.get("asset_id"):
+                                        _ci_init = int(_ec_init.get("cut_index") or 0)
+                                        if _ci_init in _existing_cuts_map:
+                                            _live_cuts_by_idx[_ci_init] = dict(_ec_init)
+
+                            def _persist_single_cut(sp_c: dict, phase_c: str) -> None:
+                                try:
+                                    _c_idx = int(sp_c["cut_index"])
+                                    if phase_c == "lipsync_running":
+                                        if _c_idx in _live_cuts_by_idx:
+                                            _live_cuts_by_idx[_c_idx]["lipsync_status"] = "running"
+                                            row.checkpoint = {
+                                                **(row.checkpoint or {}),
+                                                "choreographed_cuts": [v for _, v in sorted(_live_cuts_by_idx.items())],
+                                            }
+                                            db.commit()
+                                        return
+                                    if phase_c == "lipsync_failed":
+                                        if _c_idx in _live_cuts_by_idx:
+                                            _live_cuts_by_idx[_c_idx]["lipsync_status"] = "pending"
+                                            row.checkpoint = {
+                                                **(row.checkpoint or {}),
+                                                "choreographed_cuts": [v for _, v in sorted(_live_cuts_by_idx.items())],
+                                            }
+                                            db.commit()
+                                        return
+                                    _cp_file: Path = sp_c["out_path"]
+                                    if not _cp_file.exists() or _cp_file.stat().st_size <= 15000:
+                                        return
+                                    _cb = _cp_file.read_bytes()
+                                    _c_sha = hashlib.sha256(_cb).hexdigest()[:12]
+                                    _c_lkey = f"workspaces/{row.workspace_id}/song-videos/{row.id}/choreo-cut-{_c_idx:03d}-{_c_sha}.mp4"
+                                    _c_aid = uuid.uuid5(row.id, f"choreo-cut-{_c_idx}-{_master_sig}-{_c_sha}")
+                                    if not db.get(Asset, _c_aid):
+                                        storage().put(_c_lkey, _cb)
+                                        save_asset(db, job, _cp_file, _c_lkey, _c_aid, "video/mp4", "concert-choreo-cut")
+                                    _live_cuts_by_idx[_c_idx] = {
+                                        "cut_index": _c_idx,
+                                        "asset_id": str(_c_aid),
+                                        "source_master_asset_id": _clip_aid_by_pos.get(int(sp_c["camera_index"]), ""),
+                                        "source_master_checksum": _clip_sha_by_pos.get(int(sp_c["camera_index"]), ""),
+                                        "camera_index": int(sp_c["camera_index"]),
+                                        "camera_type": str(sp_c["camera_type"]),
+                                        "camera_move": str(sp_c["camera_move"]),
+                                        "act_grade": str(sp_c["act_grade"]),
+                                        "start_sec": float(sp_c["start_sec"]),
+                                        "end_sec": float(sp_c["end_sec"]),
+                                        "duration_sec": float(sp_c["duration_sec"]),
+                                        "musical_moment": str(sp_c["musical_moment"]),
+                                        "lipsynced": bool(sp_c.get("lipsynced")),
+                                        "lipsync_status": "done" if sp_c.get("lipsynced") else ("pending" if sp_c.get("needs_lipsync") else ""),
+                                    }
+                                    row.checkpoint = {
+                                        **(row.checkpoint or {}),
+                                        "choreographed_cuts": [v for _, v in sorted(_live_cuts_by_idx.items())],
+                                    }
+                                    db.commit()
+                                except Exception as _pc_exc:
+                                    try:
+                                        db.rollback()
+                                    except Exception:
+                                        pass
+                                    print(f"[concert-choreo] live cut save warn: {_pc_exc!r}", flush=True)
+
+                            row.checkpoint = {
+                                **(row.checkpoint or {}),
+                                # Immediately drop invalidated cuts (e.g. from a recreated master clip) so UI shows Pending -> Ready live!
+                                "choreographed_cuts": [v for _, v in sorted(_live_cuts_by_idx.items())],
+                                "post_processing_steps": [dict(s) for s in _pp_steps_live],
+                                "choreo_pipeline_log": {
+                                    "status": "running",
+                                    "started_at": _choreo_t0_dt.isoformat(),
+                                    "estimated_max_seconds": _est_choreo_s,
+                                    "total_cuts": len(_mc_edl_vc),
+                                    "lipsync_planned": _est_ls_cnt,
+                                    "detail": f"Rendering {len(_mc_edl_vc)} choreographed broadcast cuts ($0 local) + {_est_ls_cnt} Kling LipSync vocal close-ups...",
+                                },
+                            }
+                            db.commit()
+                            _built_cuts = build_choreographed_broadcast_cuts(
+                                master_paths=_master_paths_vc,
+                                edl=_mc_edl_vc,
+                                cameras_meta=_ci_tl_vc,
+                                audio_path=_aud_path_vc,
+                                work_dir=_choreo_dir,
+                                cache_root=_cache_root_vc,
+                                on_step_update=_on_pp_step,
+                                on_cut_ready=_persist_single_cut,
+                                existing_cuts_by_idx=_existing_cuts_map,
+                            )
+                            if len(_built_cuts) >= 4:
+                                _saved_choreo_meta: list[dict] = []
+                                for _bc in _built_cuts:
+                                    _cut_p: Path = _bc["out_path"]
+                                    _cut_idx = int(_bc["cut_index"])
+                                    _cut_bytes = _cut_p.read_bytes()
+                                    _cut_sha = hashlib.sha256(_cut_bytes).hexdigest()[:12]
+                                    _cut_lkey = f"workspaces/{row.workspace_id}/song-videos/{row.id}/choreo-cut-{_cut_idx:03d}-{_cut_sha}.mp4"
+                                    _cut_aid = uuid.uuid5(row.id, f"choreo-cut-{_cut_idx}-{_master_sig}-{_cut_sha}")
+                                    if not db.get(Asset, _cut_aid):
+                                        storage().put(_cut_lkey, _cut_bytes)
+                                        save_asset(db, job, _cut_p, _cut_lkey, _cut_aid, "video/mp4", "concert-choreo-cut")
+                                    _saved_choreo_meta.append(
+                                        {
+                                            "cut_index": _cut_idx,
+                                            "asset_id": str(_cut_aid),
+                                            "source_master_asset_id": _clip_aid_by_pos.get(int(_bc["camera_index"]), ""),
+                                            "source_master_checksum": _clip_sha_by_pos.get(int(_bc["camera_index"]), ""),
+                                            "camera_index": int(_bc["camera_index"]),
+                                            "camera_type": str(_bc["camera_type"]),
+                                            "camera_move": str(_bc["camera_move"]),
+                                            "act_grade": str(_bc["act_grade"]),
+                                            "start_sec": float(_bc["start_sec"]),
+                                            "end_sec": float(_bc["end_sec"]),
+                                            "duration_sec": float(_bc["duration_sec"]),
+                                            "musical_moment": str(_bc["musical_moment"]),
+                                            "lipsynced": bool(_bc["lipsynced"]),
+                                        }
+                                    )
+                                _ls_done_cnt = sum(1 for _cm in _saved_choreo_meta if _cm.get("lipsynced"))
+                                _choreo_elapsed = round(time.monotonic() - _choreo_t0_m, 1)
+                                row.checkpoint = {
+                                    **(row.checkpoint or {}),
+                                    "choreographed_cuts": _saved_choreo_meta,
+                                    "choreographed_master_sig": _master_sig,
+                                    "choreo_pipeline_log": {
+                                        "status": "completed",
+                                        "started_at": _choreo_t0_dt.isoformat(),
+                                        "finished_at": datetime.now(timezone.utc).isoformat(),
+                                        "duration_seconds": _choreo_elapsed,
+                                        "estimated_max_seconds": _est_choreo_s,
+                                        "total_cuts": len(_saved_choreo_meta),
+                                        "lipsync_done": _ls_done_cnt,
+                                        "detail": f"Rendered {len(_saved_choreo_meta)} broadcast cuts ($0 local) + {_ls_done_cnt} Kling LipSync vocal close-ups",
+                                    },
+                                }
+                                db.commit()
+                        except Exception as _choreo_exc:
+                            try:
+                                db.rollback()
+                            except Exception:
+                                pass
+                            print(f"[concert-choreo] post-processing save error: {_choreo_exc!r}", flush=True)
                 # Always pause after the last video clip finishes so the user can review clips,
                 # inspect QA badges, run a 15s Quick Cut, or retake individual clips before 4K Assembly!
                 if not (row.checkpoint or {}).get("assemble_approved"):
@@ -4407,68 +5321,82 @@ def song_video_job(identifier, attempt):
                 )
                 _edl_matches_tl = (
                     isinstance(_ci_tl_chk, list)
-                    and len(_ci_tl_chk) == len(paths)
+                    and len(_ci_tl_chk) >= 4
+                    and len(paths) >= 4
                     and any(isinstance(x, dict) and bool(x.get("camera_type")) for x in _ci_tl_chk)
                 )
                 if _is_concert_asm and _mc_mode_asm == "multicam_broadcast" and _edl_matches_tl and isinstance(_mc_edl_asm, list) and _mc_edl_asm and paths:
-                    _mc_dir = root / "multicam-cuts"
-                    _mc_dir.mkdir(parents=True, exist_ok=True)
-                    _src_durs: dict[int, float] = {}
-                    for _pi, _pp in enumerate(paths):
-                        try:
-                            _cp_pr = subprocess.run(
-                                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(_pp)],
-                                capture_output=True, text=True, timeout=10, check=True,
-                            )
-                            _src_durs[_pi] = float(_cp_pr.stdout.strip() or 5.0)
-                        except Exception:
-                            _src_durs[_pi] = 5.0
+                    # ── DUMB ASSEMBLE 4K: USE PRE-CHOREOGRAPHED, PRE-LIP-SYNCED BROADCAST CUTS FROM VIDEO CLIPS ──
+                    _pre_choreo = (row.checkpoint or {}).get("choreographed_cuts")
+                    _cur_m_sig = hashlib.sha256(
+                        ("|".join(str(c.asset_id) for c in clips) + f"|{len(_mc_edl_asm)}").encode()
+                    ).hexdigest()[:16]
                     _sliced_paths: list[Path] = []
                     _sliced_tl: list[dict] = []
-                    for _mc_i, _mc_cut in enumerate(_mc_edl_asm):
-                        _ci_idx = int(_mc_cut.get("camera_index") or 0) % len(paths)
-                        _src_p = paths[_ci_idx]
-                        # Clamp to the razor-sharp first 5.8s of every clip so Omni's 6s-9s distant-face drift tail is NEVER used!
-                        _src_len = min(5.8, _src_durs.get(_ci_idx, 5.0))
-                        _sub_d = max(1.8, float(_mc_cut.get("duration_sec") or 2.8))
-                        # Crisp 0.04s broadcast cuts on Concerts need only +0.10s trim headroom (matches exact Suno audio length at 1.00x speed!)
-                        _xfade_pad = 0.10 if _mc_i < len(_mc_edl_asm) - 1 else 0.20
-                        _need_d = min(_src_len, _sub_d + _xfade_pad)
-                        _sub_st = max(0.0, min(float(_mc_cut.get("sub_start_sec") or 0.0), max(0.0, _src_len - _need_d)))
-                        _out_p = _mc_dir / f"cut-{_mc_i:03d}.mp4"
-                        try:
-                            subprocess.run(
-                                [
-                                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                                    "-ss", f"{_sub_st:.3f}",
-                                    "-i", str(_src_p),
-                                    "-t", f"{_need_d:.3f}",
-                                    "-an",
-                                    "-c:v", "libx264", "-preset", "superfast", "-crf", "16",
-                                    "-pix_fmt", "yuv420p",
-                                    str(_out_p),
-                                ],
-                                check=True,
-                                timeout=60,
-                            )
-                            _sliced_paths.append(_out_p)
+                    if (
+                        isinstance(_pre_choreo, list)
+                        and len(_pre_choreo) >= 4
+                        and (row.checkpoint or {}).get("choreographed_master_sig") == _cur_m_sig
+                    ):
+                        _on_asm_step(
+                            "beat_sync",
+                            f"Loaded {len(_pre_choreo)} Pre-Choreographed Broadcast Cuts (0s)",
+                            "completed",
+                            f"Using {len(_pre_choreo)} pre-rendered & lip-synced broadcast cuts from Video Clips (Dumb Assembly)",
+                        )
+                        for _pc in _pre_choreo:
+                            try:
+                                _pc_aid = uuid.UUID(str(_pc["asset_id"]))
+                                _pc_path = materialize(db, _pc_aid, row.workspace_id, root, f"dumb-cut-{int(_pc['cut_index']):03d}")
+                                _sliced_paths.append(_pc_path)
+                                _sliced_tl.append(
+                                    {
+                                        "scene_index": int(_pc["cut_index"]),
+                                        "start_seconds": float(_pc.get("start_sec") or 0.0),
+                                        "end_seconds": float(_pc.get("end_sec") or 0.0),
+                                        "duration_seconds": float(_pc.get("duration_sec") or 2.8),
+                                        "clip_duration_seconds": float(_pc.get("duration_sec") or 2.8),
+                                        "section": str(_pc.get("musical_moment") or "concert"),
+                                    }
+                                )
+                            except Exception:
+                                continue
+                    else:
+                        # Seamless fallback for older concerts assembled before Video-Stage Choreography existed
+                        from musicstudio.concert_choreography import build_choreographed_broadcast_cuts
+
+                        _mc_dir = root / "multicam-cuts"
+                        _built_fb = build_choreographed_broadcast_cuts(
+                            master_paths=paths,
+                            edl=_mc_edl_asm,
+                            cameras_meta=_ci_tl_chk or [],
+                            audio_path=Path(audio) if (audio and Path(audio).exists()) else None,
+                            work_dir=_mc_dir,
+                            cache_root=cache_root,
+                        )
+                        for _bf in _built_fb:
+                            _sliced_paths.append(_bf["out_path"])
                             _sliced_tl.append(
                                 {
-                                    "scene_index": _mc_i,
-                                    "start_seconds": float(_mc_cut.get("start_sec") or 0.0),
-                                    "end_seconds": float(_mc_cut.get("end_sec") or 0.0),
-                                    "duration_seconds": round(_need_d, 3),
-                                    "clip_duration_seconds": round(_need_d, 3),
-                                    "section": str(_mc_cut.get("musical_moment") or "concert"),
+                                    "scene_index": int(_bf["cut_index"]),
+                                    "start_seconds": float(_bf.get("start_sec") or 0.0),
+                                    "end_seconds": float(_bf.get("end_sec") or 0.0),
+                                    "duration_seconds": float(_bf.get("duration_sec") or 2.8),
+                                    "clip_duration_seconds": float(_bf.get("duration_sec") or 2.8),
+                                    "section": str(_bf.get("musical_moment") or "concert"),
                                 }
                             )
-                        except Exception:
-                            continue
                     if len(_sliced_paths) >= 4:
                         _asm_paths = _sliced_paths
                         _asm_timeline = _sliced_tl
                 _pf_asm_low = str(opts.get("production_format") or plan_sel.get("production_format") or "").strip().lower()
+                _sg_asm_low = str(opts.get("story_genre") or plan_sel.get("story_genre") or "").strip().lower()
+                _is_comedy_asm = _pf_asm_low == "movie_comedy_skit" or _sg_asm_low == "comedy"
                 _is_comedy_or_dialogue_asm = _pf_asm_low in {"movie_comedy_skit", "movie_short_film", "movie_short"} or _pf_asm_low.startswith("webseries_")
+                _is_vertical_short_asm = (
+                    str(plan_sel.get("delivery_format") or opts.get("delivery_format") or "long").strip().lower() == "short"
+                    or str(plan_sel.get("aspect_ratio") or opts.get("aspect_ratio") or "16:9").strip() == "9:16"
+                )
                 render_motion(
                     _asm_paths,
                     audio,
@@ -4486,13 +5414,14 @@ def song_video_job(identifier, attempt):
                     is_spiritual=is_spiritual_asm,
                     tts_chapter_timings=_tts_timings if isinstance(_tts_timings, list) else None,
                     production_format=str(opts.get("production_format") or plan_sel.get("production_format") or ""),
-                    cinemascope_239=bool(_fin.get("cinemascope_239", False)),
-                    enable_beat_sync=(False if _is_comedy_or_dialogue_asm else bool(_fin.get("beat_sync", True))),
+                    cinemascope_239=(False if _is_vertical_short_asm else (True if str(plan_sel.get("concert_style") or "").strip().lower() == "devotional_epic" else bool(_fin.get("cinemascope_239", False)))),
+                    vertical_short=_is_vertical_short_asm,
+                    enable_beat_sync=(False if (_is_comedy_or_dialogue_asm or _is_concert_asm) else bool(_fin.get("beat_sync", True))),
                     enable_speed_ramp=(False if (_is_concert_asm or _is_comedy_or_dialogue_asm) else bool(_fin.get("speed_ramp", True))),
-                    enable_ai_foley=(False if _is_concert_asm else bool(_fin.get("ai_foley", True))),
+                    enable_ai_foley=(False if (_is_concert_asm or _is_comedy_asm) else bool(_fin.get("ai_foley", True))),
                     fal_key=_fal_key_asm,
                     fal_media_hosts=_fal_hosts_asm,
-                    opening_title_card=_open_title,
+                    opening_title_card=_open_title or (str(song_row.title or "").strip() if (_is_concert_asm and song_row) else ""),
                     closing_epilogue_line=_close_epilogue,
                     on_step_update=_on_asm_step,
                     directors_cut=(row.checkpoint or {}).get("directors_cut") if isinstance((row.checkpoint or {}).get("directors_cut"), dict) else None,
@@ -4500,13 +5429,14 @@ def song_video_job(identifier, attempt):
                     dialogue_language=str((song_row.language if song_row and song_row.language else "") or ctx.get("language") or "en"),
                     dialogue_audio_mode=str(plan_sel.get("dialogue_audio_mode") or opts.get("dialogue_audio_mode") or "native_omni"),
                     character_voices=(plan_row.checkpoint or {}).get("character_voices") if (plan_row and isinstance(plan_row.checkpoint, dict)) else None,
-                    enable_color_match=bool(_fin.get("color_match", True)),
+                    enable_color_match=(False if _is_concert_asm else bool(_fin.get("color_match", True))),
                     story_order_forward=bool(_fin.get("story_order_forward", False)),
-                    enable_impact_physics=(False if _is_comedy_or_dialogue_asm else bool(_fin.get("impact_physics", True))),
+                    enable_impact_physics=(False if (_is_comedy_or_dialogue_asm or _is_concert_asm) else bool(_fin.get("impact_physics", True))),
                     burn_subtitles=bool(_fin.get("burn_subtitles", False)),
                     subtitles_out_path=_srt_out,
                     script_text=_script_text_asm,
                     show_chapter_labels=bool(_fin.get("show_chapter_labels", False)),
+                    channel_watermark=str(plan_sel.get("channel_watermark") or opts.get("channel_watermark") or "").strip(),
                     no_repeat_shots=bool(
                         str(plan_sel.get("format_category") or opts.get("format_category") or "") == "storytelling"
                         or str(plan_sel.get("storytelling_audio_mode") or opts.get("storytelling_audio_mode") or "") in {"suno_pure_bgm", "suno_bgm_tts", "tts_builtin_bgm"}
@@ -4541,8 +5471,18 @@ def song_video_job(identifier, attempt):
                 )
                 _loop_video_with_audio(cycle_target, looped_audio, main_video, final_duration)
             _pf_run = str(opts.get("production_format") or plan_sel.get("production_format") or "").strip().lower()
-            # Short comedy skits open directly on Frame 1 (no 9.5s WGM logo intro drop-off!)
-            _is_short_film_run = _pf_run.startswith(("movie_", "webseries_")) and _pf_run != "movie_comedy_skit"
+            _sg_run = str(opts.get("story_genre") or plan_sel.get("story_genre") or "").strip().lower()
+            _is_vertical_short_run = (
+                str(plan_sel.get("delivery_format") or opts.get("delivery_format") or "long").strip().lower() == "short"
+                or str(plan_sel.get("aspect_ratio") or opts.get("aspect_ratio") or "16:9").strip() == "9:16"
+            )
+            # Comedy skits, Comedy Web Series & Vertical YouTube Shorts open directly on Frame 1 (no 12.5s landscape WGM logo intro!)
+            _is_short_film_run = (
+                _pf_run.startswith(("movie_", "webseries_"))
+                and _pf_run != "movie_comedy_skit"
+                and _sg_run != "comedy"
+                and not _is_vertical_short_run
+            )
             _prepended_sec = 0.0
             if is_motion and _is_short_film_run:
                 _on_asm_step("wgm_intro", "WGM Studios 4K Intro & Title Frame", "running", f"Prepending WGM Studios 4K Intro + Title Frame ('{_film_title_for_card}')...")
@@ -4607,6 +5547,78 @@ def song_video_job(identifier, attempt):
                 asset_id = uuid.uuid5(row.id, "video")
                 logical = f"workspaces/{row.workspace_id}/song-videos/{row.id}/video.mp4"
             save_asset(db, job, output, logical, asset_id, "video/mp4", "song-video-render")
+            # Auto-generate a 1280x720 High-CTR Viral Concert Thumbnail ($0) with stacked bold title + channel watermark
+            if _is_concert_asm and output.exists():
+                try:
+                    _th_p = root / "viral-concert-thumb.jpg"
+                    _th_seek = round(max(1.5, min(float(final_duration) * 0.35, max(1.5, float(final_duration) - 2.0))), 2)
+                    _th_title = (
+                        str((song_row.title if song_row else "") or row.title or "LIVE CONCERT")
+                        .replace("\\", "").replace("'", "").replace(":", " ").replace("%", "")
+                        .strip()[:32].upper()
+                    )
+                    _th_cstyle = str(plan_sel.get("concert_style") or "live_band").strip().lower()
+                    _th_native = (
+                        str(plan_sel.get("native_title") or "")
+                        .replace("\\", "").replace("'", "").replace(":", " ").replace("%", "")
+                        .strip()[:32]
+                    )
+                    _th_sub = (
+                        _th_native
+                        if _th_native
+                        else (
+                            "145 BPM · FULL-ON RAVE"
+                            if _th_cstyle == "psytrance_rave"
+                            else (
+                                "MAINSTAGE FESTIVAL LIVE"
+                                if _th_cstyle == "dj_festival"
+                                else ("DEVOTIONAL EPIC · 4K" if _th_cstyle == "devotional_epic" else "LIVE IN CONCERT · 4K")
+                            )
+                        )
+                    )
+                    _th_wm = (
+                        str(plan_sel.get("channel_watermark") or "")
+                        .replace("\\", "").replace("'", "").replace(":", " ").replace("%", "")
+                        .strip()[:24].upper()
+                    )
+                    _th_font_b = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                    _th_font_r = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+                    _th_vf_parts = [
+                        "scale=1280:720:force_original_aspect_ratio=increase:flags=lanczos",
+                        "crop=1280:720",
+                        "eq=contrast=1.10:saturation=1.14:brightness=-0.02",
+                        "drawbox=x=0:y=500:w=1280:h=40:color=black@0.18:t=fill",
+                        "drawbox=x=0:y=540:w=1280:h=45:color=black@0.38:t=fill",
+                        "drawbox=x=0:y=585:w=1280:h=135:color=black@0.66:t=fill",
+                        "drawbox=x=54:y=554:w=10:h=124:color=0xf59e0b@0.98:t=fill",
+                        f"drawtext=fontfile={_th_font_b}:text='{_th_title}':x=84:y=556:fontsize=58:fontcolor=white@0.98:shadowcolor=black@0.88:shadowx=3:shadowy=3",
+                        f"drawtext=fontfile={_th_font_r}:text='{_th_sub}':x=86:y=632:fontsize=26:fontcolor=0xfbbf24@0.96:shadowcolor=black@0.85:shadowx=2:shadowy=2",
+                    ]
+                    if _th_wm:
+                        _th_vf_parts.append(
+                            f"drawtext=fontfile={_th_font_b}:text='{_th_wm}':x=w-tw-36:y=28:fontsize=24:fontcolor=white@0.82:shadowcolor=black@0.7:shadowx=2:shadowy=2"
+                        )
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                            "-ss", f"{_th_seek:.2f}", "-i", str(output),
+                            "-frames:v", "1", "-vf", ",".join(_th_vf_parts),
+                            "-q:v", "2", str(_th_p),
+                        ],
+                        check=True, timeout=30,
+                    )
+                    if _th_p.exists() and _th_p.stat().st_size > 8000:
+                        _th_bytes = _th_p.read_bytes()
+                        _th_sha = hashlib.sha256(_th_bytes).hexdigest()[:10]
+                        _th_aid = uuid.uuid5(row.id, f"viral-thumb-{_th_sha}")
+                        _th_lkey = f"workspaces/{row.workspace_id}/song-videos/{row.id}/viral-thumb-{_th_sha}.jpg"
+                        if not db.get(Asset, _th_aid):
+                            storage().put(_th_lkey, _th_bytes)
+                            save_asset(db, job, _th_p, _th_lkey, _th_aid, "image/jpeg", "concert-viral-thumbnail")
+                        row.checkpoint = {**(row.checkpoint or {}), "viral_thumbnail_asset_id": str(_th_aid)}
+                        db.commit()
+                except Exception:
+                    pass
             if is_motion:
                 _final_mb = round(output.stat().st_size / (1024 * 1024), 1) if output.exists() else 0.0
                 _on_asm_step("save_master", "Finalize & Save 4K Master MP4", "completed", f"4K Master saved ({_final_mb:.1f} MB · {round(final_duration, 1)}s) · Ready to play & upload")
@@ -4615,6 +5627,16 @@ def song_video_job(identifier, attempt):
             row.error = None
             cp_fin = dict(row.checkpoint or {})
             cp_fin["assemble_finished_at"] = datetime.now(timezone.utc).isoformat()
+            if _is_vertical_short_run:
+                # Native 9:16 Short production: register directly as youtube_short so YouTube publishes it as a Short!
+                cp_fin["delivery_format"] = "short"
+                cp_fin["youtube_short"] = {
+                    "status": "ready",
+                    "asset_id": str(asset_id),
+                    "duration_seconds": int(round(final_duration)),
+                    "is_native_short": True,
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                }
             row.checkpoint = cp_fin
             if is_motion:
                 funds = budget(db, row.workspace_id)

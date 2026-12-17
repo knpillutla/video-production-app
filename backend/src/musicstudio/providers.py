@@ -19,6 +19,10 @@ class ConfigModel(BaseModel):
 class Platform(ConfigModel):
     api_key: SecretStr = SecretStr("")
     media_hosts: list[str] = Field(default_factory=list, max_length=30)
+    base_url: str = ""
+    vast_env: str = "prod"
+    vast_port: int = 8080
+    state_dir: str = ""
 
 
 class Route(ConfigModel):
@@ -126,16 +130,23 @@ def public_config():
     cfg = provider_config()
     roles = []
     for name, role in cfg.roles.items():
+        plat_obj = cfg.platforms.get(role.platform)
         configured = bool(
-            cfg.platforms.get(role.platform) and cfg.platforms[role.platform].api_key.get_secret_value()
+            plat_obj
+            and (
+                plat_obj.api_key.get_secret_value()
+                or (role.platform == "local-vastai" and (plat_obj.base_url or plat_obj.state_dir))
+            )
         )
         implemented = (name in {"lyrics", "brief"} and role.platform in {"openai", "gemini"}) or (
             name == "music" and role.platform in {"musicapi", "elevenlabs", "stability"}
         )
         if name in {"image", "video", "lip_sync", "character_image", "cinematic_video"}:
             implemented = (
-                name in {"image", "character_image"} and role.platform == "openai"
-            ) or role.platform == "fal"
+                (name in {"image", "character_image"} and role.platform == "openai")
+                or role.platform == "fal"
+                or (name in {"video", "cinematic_video", "lip_sync"} and role.platform == "local-vastai")
+            )
         try:
             price = price_for(cfg, role.platform, name, role.model)
             pricing = price.model_dump(mode="json")

@@ -534,6 +534,37 @@ export default function CreativeSetup() {
     }
   };
   const [seriesParentPlanId, setSeriesParentPlanId] = useState("");
+  const [sourceAudioSongId, setSourceAudioSongId] = useState(() => params.get("sourceAudio") || "");
+  const savedAudioTracksQuery = useQuery({
+    queryKey: ["audio-studio-tracks"],
+    queryFn: () =>
+      api<{
+        tracks: {
+          song_id: string;
+          title: string;
+          language: string;
+          music_brief: string;
+          lyrics: string;
+          status: string;
+          active_version_id: string | null;
+          duration_seconds: number | null;
+        }[];
+      }>("/audio-studio/tracks"),
+  });
+  const readySavedAudioTracks = (savedAudioTracksQuery.data?.tracks || []).filter(
+    (t) => t.status === "ready" && t.active_version_id,
+  );
+  const selectedSavedAudio = readySavedAudioTracks.find((t) => t.song_id === sourceAudioSongId);
+  useEffect(() => {
+    if (!selectedSavedAudio) return;
+    if (!customTheme.trim() && (selectedSavedAudio.lyrics || selectedSavedAudio.music_brief)) {
+      const parts = [
+        selectedSavedAudio.music_brief ? `Music Style: ${selectedSavedAudio.music_brief}` : "",
+        selectedSavedAudio.lyrics ? `Exact Lyrics:\n${selectedSavedAudio.lyrics}` : "",
+      ].filter(Boolean);
+      setCustomTheme(parts.join("\n\n"));
+    }
+  }, [selectedSavedAudio?.song_id]);
   const deityRefs = useQuery({
     queryKey: ["deity-references"],
     queryFn: () => api<{ id: string; filename: string; preview_url: string }[]>("/workflow/deity-references"),
@@ -584,12 +615,22 @@ export default function CreativeSetup() {
     refetchInterval: 4000,
   });
   const propose = useMutation({
-    mutationFn: (body: unknown) =>
-      api<Plan>("/creative-plans", {
+    mutationFn: (body: unknown) => {
+      const payload =
+        selectedSavedAudio && body && typeof body === "object"
+          ? {
+              ...(body as Record<string, unknown>),
+              title: (body as Record<string, unknown>).title || selectedSavedAudio.title,
+              source_audio_song_id: selectedSavedAudio.song_id,
+              source_audio_version_id: selectedSavedAudio.active_version_id,
+            }
+          : body;
+      return api<Plan>("/creative-plans", {
         method: "POST",
         headers: { "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify(body),
-      }),
+        body: JSON.stringify(payload),
+      });
+    },
     onSuccess: (plan) => {
       cache.invalidateQueries({ queryKey: ["creative-plans"] });
       cache.invalidateQueries({ queryKey: ["workflow-songs"] });
@@ -654,6 +695,51 @@ export default function CreativeSetup() {
         title="Create a song from selections"
         description="Choose the context. An LLM builds coherent lyrics, music and image briefs. Your edits take priority."
       />
+      <section
+        className="panel"
+        style={{
+          marginBottom: "0.85rem",
+          padding: "0.8rem 1rem",
+          border: selectedSavedAudio ? "1.5px solid #4f772d" : undefined,
+          background: selectedSavedAudio ? "rgba(79,119,45,0.07)" : undefined,
+          display: "grid",
+          gap: "0.35rem",
+        }}
+      >
+        <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem", margin: 0 }}>
+          <strong>Reuse Saved Audio Track from Audio Studio (Optional · Skip Suno · $0)</strong>
+          <select
+            value={sourceAudioSongId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSourceAudioSongId(nextId);
+              const found = readySavedAudioTracks.find((t) => t.song_id === nextId);
+              if (found) {
+                const parts = [
+                  found.music_brief ? `Music Style: ${found.music_brief}` : "",
+                  found.lyrics ? `Exact Lyrics:\n${found.lyrics}` : "",
+                ].filter(Boolean);
+                if (parts.length) setCustomTheme(parts.join("\n\n"));
+              }
+            }}
+            style={{ margin: 0 }}
+          >
+            <option value="">Generate fresh Suno audio in this production (~$0.25)</option>
+            {readySavedAudioTracks.map((t) => (
+              <option key={t.song_id} value={t.song_id}>
+                {t.title} ({t.language.toUpperCase()}
+                {t.duration_seconds ? ` · ${Math.floor(t.duration_seconds / 60)}:${String(Math.round(t.duration_seconds % 60)).padStart(2, "0")}` : ""}
+                ) — Skip Suno ($0)
+              </option>
+            ))}
+          </select>
+        </label>
+        {selectedSavedAudio && (
+          <small style={{ color: "#1b4332", fontWeight: 600 }}>
+            ✓ Reusing "{selectedSavedAudio.title}" MP3 + lyrics — Music / MP3 will be Completed automatically ($0 Suno spend)!
+          </small>
+        )}
+      </section>
       <ErrorNotice
         error={
           artists.error ||

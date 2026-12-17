@@ -197,9 +197,113 @@ function RecentDropdown({
   );
 }
 
+type StoryGenreId = "comedy" | "romance" | "thriller" | "scifi" | "devotional" | "action";
+
+const STORY_GENRES: {
+  id: StoryGenreId;
+  icon: string;
+  label: string;
+  subtitle: string;
+  dnaBadge: string;
+  theme: string;
+  scoreGenre: string;
+  mood: string;
+  dnaPrompt: string;
+}[] = [
+  {
+    id: "comedy",
+    icon: "😂",
+    label: "Comedy / Skit",
+    subtitle: "Raw regional slang, Straight Man vs. Confident Idiot, slapstick cues & twist payoff",
+    dnaBadge: "😂 Built-in DNA: Raw Regional Slang · Straight Man vs. Confident Idiot · Slapstick Cues · Twist Payoff",
+    theme: "friendship",
+    scoreGenre: "Upbeat Playful Comedy Skit Score",
+    mood: "energetic",
+    dnaPrompt:
+      "THEATRICAL FEATURE-FILM COMEDY DNA (MANDATORY PURE COMEDY, ZERO ROMANCE): Craft a genuinely laugh-out-loud, commercial-movie-caliber comedy sequence channeling the sharpest big-screen comedy writing native to this language & culture! Drop straight into a bold absurd premise, ego clash, or escalating misunderstanding in the FIRST 3 SECONDS. Pack EVERY SINGLE SHOT with razor-sharp punch dialogues, raw regional slang, biting deadpan comebacks, expressive comic timing/double-takes, and Rule-of-Three escalation — ending in a devastating twist or slapstick payoff! STRICTLY NO sentimental life-lesson filler unless explicitly requested.",
+  },
+  {
+    id: "romance",
+    icon: "💛",
+    label: "Romance & Family",
+    subtitle: "Warm chemistry, heartfelt emotion, playful humor & satisfying happy ending",
+    dnaBadge: "💛 Built-in DNA: Warm Romance · Family Humor · Heartfelt Emotion · Happy Ending",
+    theme: "romance",
+    scoreGenre: "Cinematic Feel-Good Romance Drama Score",
+    mood: "romantic",
+    dnaPrompt:
+      "FEEL-GOOD ROMANCE & FAMILY DRAMA DNA: Craft an unforgettable, genuinely engaging screenplay blending warm comedy & natural laughter, sweet romance/chemistry, playful fun, heartfelt emotion, and a deeply satisfying happy ending.",
+  },
+  {
+    id: "thriller",
+    icon: "🕵️",
+    label: "Thriller / Mystery",
+    subtitle: "Tight suspense, clues, red herrings, atmospheric tension & jaw-drop reveal",
+    dnaBadge: "🕵️ Built-in DNA: High-Tension Suspense · Clues & Red Herrings · Atmospheric Mood · Jaw-Drop Reveal",
+    theme: "mystery",
+    scoreGenre: "Tense Cinematic Psychological Thriller Score",
+    mood: "dramatic",
+    dnaPrompt:
+      "TIGHT CINEMATIC THRILLER / MYSTERY DNA: Open on an immediate unsettling hook or mystery within the first 5 seconds. Build relentless suspense through crisp visual clues, sharp interrogative dialogue, clever misdirection, moody shadow-and-rim lighting, and an unforgettable jaw-dropping twist reveal at the climax!",
+  },
+  {
+    id: "scifi",
+    icon: "🚀",
+    label: "Sci-Fi / Futuristic",
+    subtitle: "High-concept sci-fi premise, sleek futuristic worldbuilding & mind-bending twist",
+    dnaBadge: "🚀 Built-in DNA: High-Concept Sci-Fi · Sleek Futuristic Worldbuilding · Visual Awe · Mind-Bending Twist",
+    theme: "adventure",
+    scoreGenre: "Epic Futuristic Sci-Fi Synth Orchestral Score",
+    mood: "energetic",
+    dnaPrompt:
+      "HIGH-CONCEPT SCI-FI CINEMA DNA: Anchor the story in one grounded, mind-bending sci-fi premise (AI, time-loop, space frontier, memory tech, or futuristic city) with tactile grounded production design, crisp intelligent dialogue, escalating high-concept stakes, and a memorable sci-fi twist ending!",
+  },
+  {
+    id: "devotional",
+    icon: "🕉️",
+    label: "Devotional / Mythic",
+    subtitle: "Reverent sacred storytelling, divine grandeur, emotional faith & timeless awe",
+    dnaBadge: "🕉️ Built-in DNA: Sacred Storytelling · Divine Grandeur · Emotional Devotion · Timeless Awe",
+    theme: "devotion",
+    scoreGenre: "Majestic Sacred Orchestral Devotional Score",
+    mood: "devotional",
+    dnaPrompt:
+      "REVERENT DEVOTIONAL / MYTHOLOGICAL CINEMA DNA: Craft deeply respectful, awe-inspiring sacred storytelling rooted in authentic spiritual heritage — luminous divine cinematography, heartfelt human faith tested by adversity, and a goosebump-inducing moment of grace and triumph!",
+  },
+  {
+    id: "action",
+    icon: "🎬",
+    label: "Action / Feature Film",
+    subtitle: "High-stakes heroic conflict, kinetic visual set-pieces & blockbuster pacing",
+    dnaBadge: "🎬 Built-in DNA: High-Stakes Conflict · Kinetic Set-Pieces · Sharp Dialogue · Blockbuster Payoff",
+    theme: "adventure",
+    scoreGenre: "High-Octane Blockbuster Action Orchestral Score",
+    mood: "energetic",
+    dnaPrompt:
+      "BLOCKBUSTER ACTION / FEATURE FILM DNA: Establish high-stakes personal conflict immediately, escalate through kinetic real-time physical set-pieces, sharp punchy dialogue, bold low-angle hero cinematography, and an electrifying crowd-pleasing climax!",
+  },
+];
+
+type SavedWebSeries = {
+  series_title: string;
+  latest_plan_id: string;
+  episode_count: number;
+  max_episode_number: number;
+  next_episode_number: number;
+  story_genre: StoryGenreId;
+  comedy_track: boolean;
+  language: string;
+  culture: string;
+  characters: string[];
+};
+
 export default function CreateShortFilm() {
   const nav = useNavigate();
-  const [formatMode, setFormatMode] = useState<"short_film" | "comedy_skit" | "webseries">("short_film");
+  const [formatMode, setFormatMode] = useState<"short_film" | "webseries">("short_film");
+  const [deliveryFormat, setDeliveryFormat] = useState<"long" | "short">("long");
+  const [storyGenre, setStoryGenre] = useState<StoryGenreId>("comedy");
+  const [selectedSeriesKey, setSelectedSeriesKey] = useState<string>("__new__");
+  const [seriesParentPlanId, setSeriesParentPlanId] = useState<string>("");
   const [seriesTitle, setSeriesTitle] = useState("");
   const [episodeNumber, setEpisodeNumber] = useState<number>(1);
   const [language, setLanguage] = useState("te");
@@ -225,6 +329,13 @@ export default function CreateShortFilm() {
     queryKey: ["reference-library-cast"],
     queryFn: () => api<{ items: SavedRef[]; tags: string[] }>("/reference-library"),
   });
+
+  const webseriesQuery = useQuery({
+    queryKey: ["saved-webseries-list"],
+    queryFn: () => api<{ items: SavedWebSeries[] }>("/creative-plans/webseries"),
+  });
+  const savedWebSeries = webseriesQuery.data?.items || [];
+  const activeSavedSeries = savedWebSeries.find((s) => s.series_title.toLowerCase() === selectedSeriesKey.toLowerCase());
 
   const langObj = LANGUAGES_WITH_CULTURES.find((l) => l.code === language) || LANGUAGES_WITH_CULTURES[0];
   const settingObj = SETTINGS.find((s) => s.id === setting) || SETTINGS[0];
@@ -255,47 +366,71 @@ export default function CreateShortFilm() {
       setPromptHist(pushHistory("studio_sf_hist_prompt", storyPrompt));
       setCultureHist(pushHistory("studio_sf_hist_culture", customCulture));
 
-      const isComedySkit = formatMode === "comedy_skit";
+      const genreObj = STORY_GENRES.find((g) => g.id === storyGenre) ?? STORY_GENRES[0];
+      const isComedy = storyGenre === "comedy";
+      const isShortDelivery = deliveryFormat === "short";
+      const isComedySkit = formatMode === "short_film" && isComedy;
       const effectiveCulture = (customCulture.trim() || culture).trim();
       const isAutoDur = durationMinutes === 0;
-      const targetSec = isAutoDur ? (isComedySkit ? 90 : 600) : Math.round(durationMinutes * 60);
-      const computedShots = isAutoDur
-        ? (isComedySkit ? 10 : 1)
-        : durationMinutes <= 0.5
+      const targetSec = isShortDelivery
+        ? isAutoDur
+          ? 50
+          : Math.min(58, Math.max(15, Math.round(durationMinutes * 60)))
+        : isAutoDur
+          ? isComedySkit
+            ? 90
+            : 600
+          : Math.round(durationMinutes * 60);
+      const computedShots = isShortDelivery
+        ? targetSec <= 32
           ? 6
-          : durationMinutes <= 1
+          : targetSec <= 48
             ? 8
-            : durationMinutes <= 1.5
-              ? 11
-              : durationMinutes <= 2
-                ? 14
-                : durationMinutes <= 5
-                  ? 20
-                  : durationMinutes <= 15
-                    ? 36
-                    : 48;
+            : 10
+        : isAutoDur
+          ? (isComedySkit ? 10 : 1)
+          : durationMinutes <= 0.5
+            ? 6
+            : durationMinutes <= 1
+              ? 8
+              : durationMinutes <= 1.5
+                ? 11
+                : durationMinutes <= 2
+                  ? 14
+                  : durationMinutes <= 5
+                    ? 20
+                    : durationMinutes <= 15
+                      ? 36
+                      : 48;
 
       const sfInstructions = [
-        isComedySkit
-          ? "THEATRICAL FEATURE-FILM COMEDY SKIT DNA (1–2 MIN — MANDATORY PURE COMEDY, ZERO ROMANCE): Craft a genuinely laugh-out-loud, commercial-movie-caliber comedy sequence channeling the sharpest big-screen comedy writing native to this language & culture! Drop straight into a bold absurd premise, ego clash, or escalating misunderstanding in the FIRST 3 SECONDS. Pack EVERY SINGLE SHOT with razor-sharp punch dialogues, witty satirical analogies, local wordplay, biting deadpan comebacks, expressive comic timing/double-takes, and Rule-of-Three escalation — ending in a devastating mic-drop twist punchline that makes viewers burst out laughing! STRICTLY NO love-confession speculation, cute café-date romance, or sentimental life-lesson filler unless the user explicitly asked for romance."
-          : "FEEL-GOOD SHORT FILM / WEBSERIES DNA (MANDATORY): Craft an unforgettable, genuinely engaging screenplay blending warm comedy & natural laughter, sweet romance/chemistry, playful fun, heartfelt emotion, a deeply satisfying happy ending, and a thoughtful life message that stays with the viewer.",
+        genreObj.dnaPrompt,
         `CULTURAL & REGIONAL AUTHENTICITY: Ground all dialogue idioms, humor, family dynamics, names, locations, wardrobe, and everyday details organically in ${effectiveCulture} (${langObj.label}) with a ${settingObj.title} setting (${settingObj.subtitle}).`,
         "CAST & VOICE SEPARATION: Clearly identify `billing='lead'` protagonists (1-2 leads) vs `billing='supporting'` characters (friends, family, elders, comic relief) with distinct personalities and spoken `dialogue_line` + `dialogue_speaker` beats.",
-        isComedySkit
+        isComedy
           ? "EXPRESSIVE COMEDY CHARACTER-ACTOR CASTING & HILARIOUS FACIAL EXPRESSIONS: Do NOT cast generic identical fashion-model leads with polite smiles! Cast memorable, instantly funny theatrical character-actor archetypes (distinct quirky silhouettes, expressive faces, varied ages/builds/grooming — e.g. a puffed-up overconfident bluffer, a wide-eyed perpetually flustered sidekick, a razor-sharp deadpan realist, or a hilariously dramatic elder/boss) photographed in crisp bright cinema lighting with UNMISTAKABLE big-screen comic facial expressions (jaw-drop shock, smug overconfidence, dramatic side-eye, frantic panic grin, raised-eyebrow disbelief, comedic double-takes) in EVERY shot!"
           : "PHOTOGENIC CINEMA-LEAD CASTING & WARM BOKEH LIGHTING: Cast naturally handsome, beautiful, charismatic, photogenic cinema leads (warm expressive eyes, genuine candid smiles, sharp grooming, tasteful stylish modern/traditional/village wardrobe matching their culture) photographed with flattering soft warm key lighting, natural skin pores, and creamy shallow-DOF background bokeh (zero plastic AI sheen or harsh unflattering shadows).",
         "SCREENPLAY DISCIPLINE: Zero filler shots! Every scene must advance the story or comedy/emotion, using natural 1x real-time human movement and multi-angle coverage.",
         formatMode === "webseries"
-          ? `WEBSERIES EPISODE FORMAT: ${seriesTitle.trim() ? `Series "${seriesTitle.trim()}"` : "Original Web Series"}, Episode ${episodeNumber}. Deliver a complete, joyful episode arc with recurring cast chemistry and a warm hook for the next episode.`
+          ? isComedy
+            ? `COMEDY WEBSERIES EPISODE FORMAT: ${seriesTitle.trim() ? `Series "${seriesTitle.trim()}"` : "Original Comedy Web Series"}, Episode ${episodeNumber}. Reuse locked Reference Library character names & personalities verbatim (never rename them!), allow adding new recurring/guest characters naturally, and end on a punchy comedic twist/slapstick payoff with a funny hook for the next episode.`
+            : `WEBSERIES EPISODE FORMAT (${genreObj.label}): ${seriesTitle.trim() ? `Series "${seriesTitle.trim()}"` : "Original Web Series"}, Episode ${episodeNumber}. Reuse locked Reference Library character names & personalities verbatim (never rename them!), deliver a complete episode arc, and end with a compelling hook for the next episode.`
           : isComedySkit
             ? "1–2 MIN COMEDY SKIT FORMAT: Keep the entire skit tight, punchy, and between 60–120 seconds (setup in first 10s, escalating comedy beats in the middle, hilarious punchline payoff in the final 10s)."
-            : "SINGLE SHORT FILM FORMAT: Deliver a complete, emotionally fulfilling 3-act short film with a memorable happy ending.",
+            : `SINGLE SHORT FILM FORMAT (${genreObj.label}): Deliver a complete, gripping 3-act ${genreObj.label.toLowerCase()} short film.`,
       ];
+      if (isShortDelivery) {
+        sfInstructions.push(
+          "YOUTUBE SHORTS VERTICAL (9:16) FORMAT & FRAMING: This episode/film is produced EXCLUSIVELY for YouTube Shorts (vertical 9:16, strictly <= 58 seconds total). Start with an immediate visual/verbal hook in the FIRST 2 SECONDS, keep pacing razor-sharp with zero dead air, and end with an instant punchline/cliffhanger twist. CRITICAL 9:16 CENTER-SAFE COMPOSITION: Keep all speaking characters, faces, and key action tightly centered in the middle vertical column (center 56% of frame width) — never place subjects far left or far right at the frame edges so vertical 1080x1920 Shorts framing keeps every face razor-sharp and never cropped!",
+        );
+      }
       if (isAutoDur) {
         sfInstructions.push(
-          isComedySkit
-            ? "AUTONOMOUS SKIT RUNTIME: Set `recommended_duration_seconds` between 60 and 120 seconds (1–2 min) for tight viral comedy pacing."
-            : "AUTONOMOUS SCREENPLAY RUNTIME (LLM DECIDES): Do NOT pad or rush — determine the exact natural runtime (between 3 and 25 minutes / 180–1500s) in `recommended_duration_seconds` based on your screenplay's scenes and Gemini Omni 1.2 Flash's natural 3s–15s real-time shot durations.",
+          isShortDelivery
+            ? "AUTONOMOUS YOUTUBE SHORT RUNTIME: Set `recommended_duration_seconds` strictly between 35 and 56 seconds (under 60s) so it publishes natively as a YouTube Short."
+            : isComedySkit
+              ? "AUTONOMOUS SKIT RUNTIME: Set `recommended_duration_seconds` between 60 and 120 seconds (1–2 min) for tight viral comedy pacing."
+              : "AUTONOMOUS SCREENPLAY RUNTIME (LLM DECIDES): Do NOT pad or rush — determine the exact natural runtime (between 3 and 25 minutes / 180–1500s) in `recommended_duration_seconds` based on your screenplay's scenes and natural 3s–12s real-time shot durations.",
         );
       }
       if (enableCompanion && companionLang && companionLang !== language) {
@@ -311,8 +446,8 @@ export default function CreateShortFilm() {
         `CULTURE / REGION: ${effectiveCulture} (${langObj.label}) · SETTING: ${settingObj.title}`,
         storyPrompt.trim()
           ? `USER STORY / THEME / SCRIPT:\n${storyPrompt.trim()}`
-          : isComedySkit
-            ? `Create a 100% original, laugh-out-loud theatrical-movie-level ${settingObj.title.toLowerCase()} ${langObj.label} (${effectiveCulture}) comedy skit packed with razor-sharp punch dialogues, witty satirical wordplay, ego-clash / escalating misunderstanding, deadpan comebacks, snappy 5–8s comic timing, and a hilarious mic-drop twist payoff (pure comedy — NOT a romance or sentimental drama).`
+          : isComedy
+            ? `Create a 100% original, laugh-out-loud theatrical-movie-level ${settingObj.title.toLowerCase()} ${langObj.label} (${effectiveCulture}) ${formatMode === "webseries" ? "comedy web series episode" : "comedy skit"} packed with razor-sharp punch dialogues, raw regional slang, ego-clash / escalating misunderstanding, deadpan comebacks, snappy comic timing, and a hilarious mic-drop twist payoff (pure comedy — NOT a romance or sentimental drama).`
             : `Create a 100% original, fresh ${settingObj.title.toLowerCase()} ${langObj.label} (${effectiveCulture}) ${formatMode === "webseries" ? "web series episode" : "short film"} packed with laughter, romance, fun, heartfelt emotion, a happy ending, and a thoughtful message.`,
       ]
         .filter(Boolean)
@@ -328,7 +463,7 @@ export default function CreateShortFilm() {
               ? episodeNumber > 1
                 ? "webseries_sequel"
                 : "webseries_pilot"
-              : formatMode === "comedy_skit"
+              : isComedySkit
                 ? "movie_comedy_skit"
                 : "movie_short_film",
           video_type: "motion_cinematic",
@@ -336,10 +471,14 @@ export default function CreateShortFilm() {
           language,
           culture: effectiveCulture,
           country: effectiveCulture,
-          theme: isComedySkit ? "friendship" : "romance",
-          world: settingObj.world,
-          genre: isComedySkit ? "Upbeat Playful Comedy Skit Score" : "Cinematic Feel-Good Comedy Drama Score",
-          mood: isComedySkit ? "energetic" : "romantic",
+          theme: genreObj.theme,
+          world: storyGenre === "devotional" ? "mythological" : storyGenre === "scifi" ? "futuristic" : settingObj.world,
+          genre: genreObj.scoreGenre,
+          mood: genreObj.mood,
+          story_genre: storyGenre,
+          comedy_track: isComedy,
+          delivery_format: deliveryFormat,
+          aspect_ratio: isShortDelivery ? "9:16" : "16:9",
           custom_theme: composedTheme,
           prompt_enhance_mode: storyPrompt.trim().length > 200 ? "manual" : "auto",
           spiritual_image_engine: "gemini",
@@ -356,6 +495,7 @@ export default function CreateShortFilm() {
           resolution: "4k",
           companion_language: enableCompanion && companionLang !== language ? companionLang : "",
           series_title: formatMode === "webseries" ? seriesTitle.trim() : "",
+          series_parent_plan_id: formatMode === "webseries" && seriesParentPlanId ? seriesParentPlanId : undefined,
           episode_number: formatMode === "webseries" ? episodeNumber : undefined,
           studio_image_ids: castMode === "reuse" ? selectedRefIds : [],
           additional_instructions: sfInstructions.join(" "),
@@ -404,10 +544,10 @@ export default function CreateShortFilm() {
               type="button"
               onClick={() => {
                 setFormatMode("short_film");
-                if (durationMinutes === 1.5 || durationMinutes === 2) setDurationMinutes(0);
+                if (storyGenre === "comedy" && durationMinutes === 0) setDurationMinutes(1.5);
               }}
               style={{
-                padding: "0.35rem 0.85rem",
+                padding: "0.35rem 0.95rem",
                 borderRadius: "999px",
                 border: "none",
                 cursor: "pointer",
@@ -422,30 +562,10 @@ export default function CreateShortFilm() {
             <button
               type="button"
               onClick={() => {
-                setFormatMode("comedy_skit");
-                setDurationMinutes(1.5);
-              }}
-              style={{
-                padding: "0.35rem 0.85rem",
-                borderRadius: "999px",
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 700,
-                fontSize: "0.82rem",
-                background: formatMode === "comedy_skit" ? "#111827" : "transparent",
-                color: formatMode === "comedy_skit" ? "#fff" : "#374151",
-              }}
-            >
-              😂 Comedy Skit (1–2 min)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setFormatMode("webseries");
-                if (durationMinutes === 1.5 || durationMinutes === 2) setDurationMinutes(0);
               }}
               style={{
-                padding: "0.35rem 0.85rem",
+                padding: "0.35rem 0.95rem",
                 borderRadius: "999px",
                 border: "none",
                 cursor: "pointer",
@@ -463,29 +583,187 @@ export default function CreateShortFilm() {
           </div>
         </div>
 
+        {/* Delivery Format Sub-Option: Long (16:9) vs Short (9:16 YouTube Shorts) */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "0.6rem",
+            marginBottom: "0.85rem",
+            padding: "0.55rem 0.75rem",
+            borderRadius: "10px",
+            background: deliveryFormat === "short" ? "rgba(220,38,38,0.06)" : "#f9fafb",
+            border: deliveryFormat === "short" ? "1px solid rgba(220,38,38,0.24)" : "1px solid rgba(0,0,0,0.08)",
+          }}
+        >
+          <div style={{ display: "grid", gap: "0.1rem" }}>
+            <strong style={{ fontSize: "0.84rem" }}>
+              Delivery Format ({formatMode === "webseries" ? "Episode Format" : "Film Format"})
+            </strong>
+            <span style={{ fontSize: "0.73rem", color: "#4b5563" }}>
+              {deliveryFormat === "short"
+                ? "📱 Vertical 9:16 (1080×1920) · ≤58s punchy pacing · Uploads directly as a YouTube Short (#Shorts)"
+                : "🖥️ Widescreen 16:9 (4K Master) · Standard long-form YouTube video"}
+            </span>
+          </div>
+          <div style={{ display: "inline-flex", gap: "0.35rem", background: "#fff", padding: "0.22rem", borderRadius: "999px", border: "1px solid rgba(0,0,0,0.12)" }}>
+            <button
+              type="button"
+              onClick={() => {
+                setDeliveryFormat("long");
+                if (durationMinutes === 0.75 || durationMinutes === 0.96) setDurationMinutes(storyGenre === "comedy" ? 1.5 : 0);
+              }}
+              style={{
+                padding: "0.3rem 0.85rem",
+                borderRadius: "999px",
+                border: "none",
+                cursor: "pointer",
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                background: deliveryFormat === "long" ? "#111827" : "transparent",
+                color: deliveryFormat === "long" ? "#fff" : "#374151",
+              }}
+            >
+              🖥️ Long (16:9)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeliveryFormat("short");
+                if (durationMinutes === 0 || durationMinutes > 1) setDurationMinutes(0.75);
+              }}
+              style={{
+                padding: "0.3rem 0.85rem",
+                borderRadius: "999px",
+                border: "none",
+                cursor: "pointer",
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                background: deliveryFormat === "short" ? "#dc2626" : "transparent",
+                color: deliveryFormat === "short" ? "#fff" : "#374151",
+              }}
+            >
+              📱 Short (9:16 YouTube Shorts)
+            </button>
+          </div>
+        </div>
+
+        {/* Genre / Directorial Track selector (applies cleanly to BOTH Short Film and Web Series!) */}
+        <div style={{ marginBottom: "0.85rem" }}>
+          <strong style={{ display: "block", fontSize: "0.85rem", marginBottom: "0.4rem" }}>
+            Genre &amp; Directorial Track
+          </strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", gap: "0.5rem" }}>
+            {STORY_GENRES.map((g) => {
+              const active = storyGenre === g.id;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    setStoryGenre(g.id);
+                    if (g.id === "comedy" && formatMode === "short_film" && durationMinutes === 0) {
+                      setDurationMinutes(1.5);
+                    }
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.55rem 0.7rem",
+                    borderRadius: "10px",
+                    border: active ? "2px solid #65a30d" : "1px solid rgba(0,0,0,0.12)",
+                    background: active ? "rgba(101,163,13,0.09)" : "#fafafa",
+                    cursor: "pointer",
+                    display: "grid",
+                    gap: "0.18rem",
+                  }}
+                >
+                  <span style={{ fontWeight: 700, fontSize: "0.84rem" }}>
+                    {g.icon} {g.label}
+                  </span>
+                  <span style={{ fontSize: "0.72rem", color: "#4b5563", lineHeight: 1.3 }}>{g.subtitle}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {formatMode === "webseries" && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: "0.75rem", marginBottom: "0.85rem", padding: "0.75rem", borderRadius: "10px", background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.18)" }}>
-            <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem", position: "relative" }}>
-              <strong>Series name (optional)</strong>
-              <input
-                value={seriesTitle}
-                onChange={(e) => setSeriesTitle(e.target.value)}
-                onFocus={() => setFocusedField("series")}
-                onBlur={() => setTimeout(() => setFocusedField(""), 150)}
-                placeholder="e.g., Godavari Express, Apartment 4B, Maple Street..."
-              />
-              <RecentDropdown items={seriesHist} open={focusedField === "series"} onSelect={(v) => { setSeriesTitle(v); setFocusedField(""); }} />
-            </label>
-            <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem" }}>
-              <strong>Episode #</strong>
-              <input
-                type="number"
-                min={1}
-                max={99}
-                value={episodeNumber}
-                onChange={(e) => setEpisodeNumber(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
-              />
-            </label>
+          <div style={{ display: "grid", gap: "0.65rem", marginBottom: "0.85rem", padding: "0.8rem", borderRadius: "10px", background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.18)" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: "0.75rem" }}>
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem" }}>
+                <strong>Select Web Series (or start a new series)</strong>
+                <select
+                  value={selectedSeriesKey}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSelectedSeriesKey(v);
+                    if (v === "__new__") {
+                      setSeriesParentPlanId("");
+                      setSeriesTitle("");
+                      setEpisodeNumber(1);
+                    } else {
+                      const found = savedWebSeries.find((s) => s.series_title.toLowerCase() === v.toLowerCase());
+                      if (found) {
+                        setSeriesTitle(found.series_title);
+                        setSeriesParentPlanId(found.latest_plan_id);
+                        setEpisodeNumber(found.next_episode_number);
+                        if (STORY_GENRES.some((g) => g.id === found.story_genre)) {
+                          setStoryGenre(found.story_genre);
+                        }
+                        if (found.language) {
+                          handleLanguageChange(found.language);
+                        }
+                        if (found.culture) {
+                          setCulture(found.culture);
+                        }
+                      }
+                    }
+                  }}
+                >
+                  <option value="__new__">✨ + Start New Web Series</option>
+                  {savedWebSeries.map((ws) => (
+                    <option key={ws.latest_plan_id} value={ws.series_title}>
+                      📺 {ws.series_title} · {ws.story_genre.toUpperCase()} · {ws.episode_count} ep (Next: Ep {ws.next_episode_number})
+                      {ws.characters.length > 0 ? ` · Cast: ${ws.characters.slice(0, 4).join(", ")}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem" }}>
+                <strong>Episode #</strong>
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={episodeNumber}
+                  onChange={(e) => setEpisodeNumber(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
+                />
+              </label>
+            </div>
+            {selectedSeriesKey === "__new__" ? (
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem", position: "relative" }}>
+                <strong>New series name (auto-locks character names, genre &amp; portraits for future episodes)</strong>
+                <input
+                  value={seriesTitle}
+                  onChange={(e) => setSeriesTitle(e.target.value)}
+                  onFocus={() => setFocusedField("series")}
+                  onBlur={() => setTimeout(() => setFocusedField(""), 150)}
+                  placeholder="e.g., Nanna vs. Nenu (నాన్న vs నేను), Godavari Express, Apartment 4B..."
+                />
+                <RecentDropdown items={seriesHist} open={focusedField === "series"} onSelect={(v) => { setSeriesTitle(v); setFocusedField(""); }} />
+              </label>
+            ) : (
+              activeSavedSeries && (
+                <div style={{ fontSize: "0.8rem", color: "#3730a3", background: "rgba(99,102,241,0.1)", padding: "0.45rem 0.65rem", borderRadius: "8px" }}>
+                  <strong>Continuity Locked:</strong> Continuing <em>{activeSavedSeries.series_title}</em> (Genre: <strong>{activeSavedSeries.story_genre}</strong> · Next: <strong>Ep {activeSavedSeries.next_episode_number}</strong>)
+                  {activeSavedSeries.characters.length > 0 && (
+                    <> · Locked Cast: <strong>{activeSavedSeries.characters.join(", ")}</strong> (portraits &amp; names auto-reused; you can freely add new guest characters!)</>
+                  )}
+                </div>
+              )
+            )}
           </div>
         )}
 
@@ -626,9 +904,7 @@ export default function CreateShortFilm() {
               color: "#9d174d",
             }}
           >
-            {formatMode === "comedy_skit"
-              ? "😂 Built-in DNA: Movie-Level Comedy · Punch Dialogues · Witty Wordplay · Deadpan Timing · Twist Payoff"
-              : "✨ Built-in DNA: Comedy · Romance · Fun · Emotion · Happy Ending · Thoughtful Message"}
+            {(STORY_GENRES.find((g) => g.id === storyGenre) ?? STORY_GENRES[0]).dnaBadge}
           </span>
         </div>
 
@@ -760,29 +1036,39 @@ export default function CreateShortFilm() {
         {/* Runtime selector */}
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.9rem" }}>
           <strong style={{ fontSize: "0.86rem", marginRight: "0.3rem" }}>
-            {formatMode === "comedy_skit"
-              ? "Comedy skit runtime (1–2 min audience test):"
-              : formatMode === "webseries"
-                ? "Episode runtime (max 25 min):"
-                : "Short film runtime (max 25 min):"}
+            {deliveryFormat === "short"
+              ? "YouTube Short runtime (strictly ≤ 60s · 9:16):"
+              : storyGenre === "comedy" && formatMode === "short_film"
+                ? "Comedy skit runtime (1–2 min audience test):"
+                : formatMode === "webseries"
+                  ? "Episode runtime (max 25 min):"
+                  : "Short film runtime (max 25 min):"}
           </strong>
-          {(formatMode === "comedy_skit"
+          {(deliveryFormat === "short"
             ? [
-                { m: 0.5, lbl: "30 sec (Quick Test)" },
-                { m: 1, lbl: "1 min (Punchy Skit)" },
-                { m: 1.5, lbl: "1.5 min (Sweet Spot · Default)" },
-                { m: 2, lbl: "2 min (Full Skit)" },
-                { m: 0, lbl: "Auto (1–2 min · LLM Decides)" },
+                { m: 0.5, lbl: "30 sec (Snappy Short)" },
+                { m: 0.75, lbl: "45 sec (Sweet Spot)" },
+                { m: 0.96, lbl: "58 sec (Max Short)" },
+                { m: 0, lbl: "Auto (45–56s)" },
               ]
-            : [
-                { m: 0, lbl: "Auto · LLM Decides (Smart Runtime · Default)" },
-                { m: 0.5, lbl: "30 sec (Ultra-Fast Test)" },
-                { m: 1, lbl: "1 min (Fast Test)" },
-                { m: 2, lbl: "2 min (Quick Short)" },
-                { m: 5, lbl: "5 min (Test)" },
-                { m: 12, lbl: "10–15 min" },
-                { m: 22, lbl: "20–25 min (Max)" },
-              ]
+            : storyGenre === "comedy"
+              ? [
+                  { m: 0.5, lbl: "30 sec (Quick Test)" },
+                  { m: 1, lbl: "1 min (Punchy Skit)" },
+                  { m: 1.5, lbl: "1.5 min (Sweet Spot)" },
+                  { m: 2, lbl: "2 min (Full Skit)" },
+                  { m: 5, lbl: "5 min (Extended)" },
+                  { m: 0, lbl: "Auto (LLM Decides)" },
+                ]
+              : [
+                  { m: 0, lbl: "Auto · LLM Decides (Smart Runtime · Default)" },
+                  { m: 0.5, lbl: "30 sec (Ultra-Fast Test)" },
+                  { m: 1, lbl: "1 min (Fast Test)" },
+                  { m: 2, lbl: "2 min (Quick Short)" },
+                  { m: 5, lbl: "5 min (Test)" },
+                  { m: 12, lbl: "10–15 min" },
+                  { m: 22, lbl: "20–25 min (Max)" },
+                ]
           ).map(({ m, lbl }) => (
             <button
               key={m}
@@ -814,7 +1100,7 @@ export default function CreateShortFilm() {
               </>
             ) : (
               <>
-                <Clapperboard size={16} /> Create {formatMode === "comedy_skit" ? "Comedy Skit" : formatMode === "webseries" ? `Episode ${episodeNumber}` : "Short Film"}
+                <Clapperboard size={16} /> Create {formatMode === "webseries" ? `Episode ${episodeNumber}` : `${(STORY_GENRES.find((g) => g.id === storyGenre) ?? STORY_GENRES[0]).label} Short Film`}{deliveryFormat === "short" ? " · YouTube Short (9:16)" : formatMode === "webseries" ? ` (${(STORY_GENRES.find((g) => g.id === storyGenre) ?? STORY_GENRES[0]).label})` : ""}
               </>
             )}
           </Button>

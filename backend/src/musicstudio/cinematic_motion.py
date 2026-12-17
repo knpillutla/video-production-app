@@ -227,7 +227,7 @@ def approve_motion(identifier: uuid.UUID, data: MotionApproval, db: DB, access: 
     if fingerprint != row.motion["fingerprint"]:
         raise HTTPException(409, "Motion provider changed; prepare a fresh quote")
     count = db.scalars(select(SongVideoImage).where(SongVideoImage.song_video_id == row.id)).all()
-    if len(count) != len(row.payload["timeline"]):
+    if len(count) < len(row.payload["timeline"]):
         raise HTTPException(409, "Every shot needs a saved approved storyboard image")
     funds = budget(db, access.workspace_id)
     reserve = row.motion["reserve_microusd"]
@@ -609,7 +609,13 @@ def import_motion_clip(db, row, job, path, logical, index, tasks):
             row.checkpoint = _cp_qa
     except Exception:
         pass
-    shot = row.payload["timeline"][index]
+    _tl_save = row.payload.get("timeline") or []
+    shot = _tl_save[index] if index < len(_tl_save) else {
+        "duration_seconds": 5.0,
+        "clip_duration_seconds": 5,
+        "generation_seconds": 5,
+        "fal_model": "fal-ai/kling-video/v2.5-turbo/pro/image-to-video",
+    }
     unit, _ = quote_motion([shot], row.motion["provider"], 0)
     funds = budget(db, row.workspace_id)
     funds.reserved_microusd -= unit
@@ -810,7 +816,7 @@ def motion_step(db, row, job, root, images):
             requested_model = "local-perspective-drone"
         elif is_3d_orbit_mode:
             requested_model = "fal-ai/kling-video/v2.5-turbo/pro/image-to-video"
-        elif requested_model == "local-perspective-drone" and _ov_vm not in {"omni12", "veo31", "kling25"}:
+        elif requested_model == "local-perspective-drone" and _ov_vm not in {"local_vastai", "ltx25", "omni12", "veo31", "kling25"}:
             # Honor Balanced Smart Director's $0 local 3D perspective drone choice!
             requested_model = "local-perspective-drone"
         elif is_spiritual and is_realistic_grandeur:
@@ -822,7 +828,7 @@ def motion_step(db, row, job, root, images):
         # instead of burning Omni 1.2 Flash credits on a near-static frame!
         if (
             requested_model != "local-perspective-drone"
-            and _ov_vm not in {"omni12", "veo31", "kling25"}
+            and _ov_vm not in {"local_vastai", "ltx25", "omni12", "veo31", "kling25"}
             and not is_3d_orbit_mode
             and not bool(shot_meta.get("lip_sync"))
             and not str(shot_meta.get("dialogue_line") or "").strip()
@@ -924,11 +930,16 @@ def motion_step(db, row, job, root, images):
             saved.add(index)
             continue
         shot_model = requested_model if requested_model in MODELS["video"] else route.model
+        from musicstudio.media_providers import is_local_vastai_configured as _has_vastai
+        _vast_ok = _has_vastai()
         _gem_plat = provider_config().platforms.get("gemini")
         _gem_key = _gem_plat.api_key.get_secret_value() if (_gem_plat and _gem_plat.api_key) else ""
-        # Honor Motion Engine override from UI: auto (Gemini Omni 1.2 Flash default when key present) | omni12 | veo31 | hybrid | kling25
-        _me_ov = _ov_vm if _ov_vm in {"omni12", "veo31", "kling25"} else str((row.checkpoint or {}).get("motion_engine_override") or "auto").strip().lower()
-        if _me_ov == "omni12" or (_me_ov == "auto" and _gem_key):
+        # Honor Motion Engine override from UI:
+        # auto (Local Vast.ai LTX-2.5 default when configured, else Gemini Omni 1.2 Flash) | local_vastai | omni12 | veo31 | hybrid | kling25
+        _me_ov = _ov_vm if _ov_vm in {"local_vastai", "ltx25", "omni12", "veo31", "kling25"} else str((row.checkpoint or {}).get("motion_engine_override") or "auto").strip().lower()
+        if _me_ov in {"local_vastai", "ltx25"} or (_me_ov == "auto" and _vast_ok):
+            shot_model = "local-vastai/ltx2.5"
+        elif _me_ov == "omni12" or (_me_ov == "auto" and _gem_key):
             shot_model = "gemini-omni-1.2-flash"
         elif _me_ov == "veo31":
             shot_model = "fal-ai/veo3.1/fast/image-to-video"
@@ -964,7 +975,11 @@ def motion_step(db, row, job, root, images):
         effective_motion_prompt = (
             HERO_3D_ORBIT_SWEEPS[index % len(HERO_3D_ORBIT_SWEEPS)]
             if is_3d_orbit_mode
-            else row.motion["prompts"][index]
+            else (
+                (row.motion.get("prompts") or [])[index]
+                if index < len(row.motion.get("prompts") or [])
+                else ""
+            )
         )
         _img_tweak = str(((row.checkpoint or {}).get("prompt_tweaks") or {}).get(str(index)) or "").strip()
         if _img_tweak and not is_3d_orbit_mode:
@@ -976,7 +991,7 @@ def motion_step(db, row, job, root, images):
         _ov_tweak = str(_clip_ov.get("tweak") or "").strip()
         if _ov_tweak:
             effective_motion_prompt = f"DIRECTOR RETAKE DIRECTION (HIGHEST PRIORITY): {_ov_tweak}. {effective_motion_prompt}"
-        if _ov_vm in {"omni12", "veo31", "kling25"}:
+        if _ov_vm in {"local_vastai", "ltx25", "omni12", "veo31", "kling25"}:
             try:
                 from musicstudio.cinema_polish import adapt_prompt_for_model
                 _oa_p_vm = provider_config().platforms.get("openai")
@@ -995,6 +1010,122 @@ def motion_step(db, row, job, root, images):
             or _pf_mot.startswith(("story_", "movie_", "webseries_", "doc_", "tour_"))
             or _pf_mot in {"spiritual_storytelling", "spiritual_miracles"}
         )
+        if shot_model == "local-vastai/ltx2.5":
+            from musicstudio.media_providers import submit_local_vastai_video
+
+            _dlg_mode_v = str(opts.get("dialogue_audio_mode") or "native_omni").strip().lower()
+            _dlg_line_v = str(shot_meta.get("dialogue_line") or "").strip()
+            _dlg_spk_v = str(shot_meta.get("dialogue_speaker") or "").strip()
+            _is_film_v = str(opts.get("production_format") or "").strip().lower().startswith(("movie_", "webseries_"))
+            _is_concert_v = _pf_mot.strip().lower() == "concert"
+            _is_music_or_concert_v = (
+                _is_concert_v
+                or (not _is_film_v and not _pf_mot.startswith(("doc_", "tour_", "story_")) and not _dlg_line_v)
+            )
+            _lang_v_code = str(opts.get("language") or "en").split("-")[0].strip().lower()
+            _VAST_LANG_MAP = {
+                "te": "Telugu", "hi": "Hindi", "ta": "Tamil", "kn": "Kannada", "ml": "Malayalam",
+                "sa": "Sanskrit", "bn": "Bengali", "mr": "Marathi", "gu": "Gujarati", "pa": "Punjabi",
+                "en": "English", "es": "Spanish", "fr": "French", "ja": "Japanese", "ko": "Korean",
+            }
+            _lang_v_name = _VAST_LANG_MAP.get(_lang_v_code, _lang_v_code or "English")
+            _ltx_dur = max(1, min(12, int(req_clip_dur or 6)))
+            _ltx_prompt = str(effective_motion_prompt or "").strip()
+            # Enforce create_story.py's LTX-2.5 body-language, expression, face-visible geometry (<=45 deg arc) & identity lock
+            _ltx_guard = (
+                "Keep faces visible (front or 3/4 angle, smooth camera arc <= 45 degrees, no back-turning 360 spins), "
+                "maintain one continuous pose/action with locked skin tone, facial markings, wardrobe, and held props, "
+                "and match body language, posture, and facial expressions strictly to the scene's mood and context. "
+            )
+            if "45 degrees" not in _ltx_prompt.lower() and "locked skin tone" not in _ltx_prompt.lower():
+                _ltx_prompt = f"{_ltx_prompt} {_ltx_guard}".strip()
+            # If dialogue is present for a narrative/skit clip and not already quoted in the prompt, include it clearly
+            if _dlg_line_v and _dlg_mode_v != "locked_tts_lipsync" and _dlg_line_v[:24].lower() not in _ltx_prompt.lower():
+                _ltx_prompt = (
+                    f'{_ltx_prompt} {_dlg_spk_v or "The speaker"} speaks naturally in expressive {_lang_v_name}: '
+                    f'"{_dlg_line_v}". Crisp natural lip-sync, expressive reactions, ~1-second natural reaction beat at the end.'
+                ).strip()
+            # For Music Videos & Live Concerts: pass the exact Suno MP3 audio slice to `POST /jobs/audio`
+            # (`ltx-2.5-a2v`) so every dance move, instrument hit, and vocal lip-sync locks to the real Suno track ($0)!
+            _a2v_audio_bytes: bytes | None = None
+            _a2v_audio_name = f"shot-{index:02d}.mp3"
+            if _is_music_or_concert_v and row.song_version_id:
+                try:
+                    _sv_a2v = db.get(SongVersion, row.song_version_id)
+                    if _sv_a2v and _sv_a2v.asset_id:
+                        _master_a2v_p = root / "vast-master-audio.bin"
+                        if not _master_a2v_p.exists() or _master_a2v_p.stat().st_size < 2048:
+                            _mat_a = materialize(db, _sv_a2v.asset_id, row.workspace_id, root, "vast-master-audio")
+                            _master_a2v_p = _mat_a
+                        # Compute exact start timestamp for this shot from timeline or concert_instrument_timeline
+                        _ci_tl_v = (row.checkpoint or {}).get("concert_instrument_timeline")
+                        _ci_item_v = (
+                            _ci_tl_v[index]
+                            if (isinstance(_ci_tl_v, list) and 0 <= index < len(_ci_tl_v) and isinstance(_ci_tl_v[index], dict))
+                            else None
+                        )
+                        if _ci_item_v and _ci_item_v.get("start_sec") is not None:
+                            _shot_start_v = float(_ci_item_v["start_sec"])
+                        elif shot_meta.get("start_seconds") is not None:
+                            _shot_start_v = float(shot_meta["start_seconds"])
+                        else:
+                            _tl_all = row.payload.get("timeline") or []
+                            _shot_start_v = sum(
+                                float((_tl_all[k] or {}).get("duration_seconds") or 5.0)
+                                for k in range(min(index, len(_tl_all)))
+                            )
+                        _slice_p = root / f"vast-a2v-shot-{index:02d}.mp3"
+                        _slice_shot_audio(_master_a2v_p, max(0.0, _shot_start_v), float(_ltx_dur), _slice_p)
+                        if _slice_p.exists() and _slice_p.stat().st_size > 2048:
+                            _a2v_audio_bytes = _slice_p.read_bytes()
+                            if "beat" not in _ltx_prompt.lower() and "sync" not in _ltx_prompt.lower():
+                                _ltx_prompt = (
+                                    f"Perform with crisp beat-synced body movement, rhythmic energy, and accurate lip-sync "
+                                    f"locked to the driving music and vocals. {_ltx_prompt}"
+                                )
+                except Exception:
+                    _a2v_audio_bytes = None
+            _ltx_disable_audio = bool(not _a2v_audio_bytes and (_is_concert_v or (not _is_film_v and not _dlg_line_v)))
+            tasks[str(index)] = {"request_id": None, "model": shot_model, "provider": "local_vastai"}
+            checkpoint()
+            try:
+                _v_seed = abs(hash(f"{row.id}-{index}")) % 999999 + 1
+                task = submit_local_vastai_video(
+                    _ltx_prompt[:1950],
+                    image_bytes=image.read_bytes(),
+                    duration_seconds=_ltx_dur,
+                    style="none",
+                    image_strength=1.0,
+                    seed=_v_seed,
+                    disable_audio=_ltx_disable_audio,
+                    audio_bytes=_a2v_audio_bytes,
+                    audio_start_time=0.0,
+                    audio_filename=_a2v_audio_name,
+                )
+            except Exception as error:
+                _v_code = None
+                _v_body = ""
+                if isinstance(error, httpx.HTTPStatusError) and error.response is not None:
+                    _v_code = error.response.status_code
+                    _v_body = (error.response.text or "")[:300]
+                _v_err = f"Shot {index + 1} (local-vastai/ltx2.5) submit failed: {type(error).__name__} (HTTP {_v_code}): {_v_body or str(error)[:240]}"
+                row.checkpoint = {**(row.checkpoint or {}), "last_motion_error": _v_err}
+                tasks.pop(str(index), None)
+                if _v_code in {500, 502, 503, 504}:
+                    checkpoint()
+                    pending = JobPending(f"Transient local-vastai HTTP {_v_code} on shot {index + 1}; retrying...")
+                    pending.delay = 10
+                    raise pending
+                blocked.append(index)
+                checkpoint()
+                break
+            tasks[str(index)] = {"request_id": task, "model": shot_model, "provider": "local_vastai"}
+            cm = dict((row.checkpoint or {}).get("clip_models") or {})
+            cm[str(index)] = shot_model
+            row.checkpoint = {**(row.checkpoint or {}), "clip_models": cm}
+            checkpoint()
+            continue
+
         if shot_model == "gemini-omni-1.2-flash":
             from musicstudio.media_providers import submit_gemini_omni_video
             if not _gem_key:
@@ -1029,6 +1160,10 @@ def motion_step(db, row, job, root, images):
             _dlg_lang_s = _OMNI_LANG_NAMES.get(_dlg_lang_code, str(opts.get("language") or "en").strip())
             _omni_prompt = effective_motion_prompt
             _is_film_omni = str(opts.get("production_format") or "").strip().lower().startswith(("movie_", "webseries_"))
+            _is_comedy_omni = (
+                str(opts.get("production_format") or "").strip().lower() == "movie_comedy_skit"
+                or str(opts.get("story_genre") or "").strip().lower() == "comedy"
+            )
             # Prevent Omni 1.2 Flash tail repetition/hallucination when clip duration far exceeds spoken dialogue
             if _is_film_omni and not _dur_ov:
                 if not _dlg_line_s and req_clip_dur > 6:
@@ -1042,6 +1177,16 @@ def motion_step(db, row, job, root, images):
                 "NO cutaways, NO scene jumps, NO fantasy/flashback inserts, and NO repeating or looping the start frame at the end. "
                 "Keep EVERY character's exact face, hairstyle, facial hair, and wardrobe 100% locked from the opening frame to the final frame. "
             )
+            _comedy_deadpan_lock = (
+                "CONTEXT-DRIVEN COMEDY ACTING & BODY-LANGUAGE LOCK: Match every actor's facial expression, eye energy, "
+                "and body language strictly to the scene's plot and comedic beat (witty sarcasm, exasperation, smug confidence, "
+                "shock, panic, or laughter ONLY when motivated by the beat — strictly NO unmotivated casual buddy-smiling or "
+                "friendly laughing that breaks the scene's tension). Maintain the exact physical posture and spatial blocking "
+                "shown in the opening frame (e.g., stay sprawled/reclining or stay standing over them as framed unless the action "
+                "explicitly moves them). "
+                if _is_comedy_omni
+                else ""
+            )
             if _dlg_line_s and _dlg_mode != "locked_tts_lipsync":
                 _omni_prompt = (
                     f'SPOKEN DIALOGUE (Native Audio & Lip-Sync in {_dlg_lang_s}): '
@@ -1049,6 +1194,7 @@ def motion_step(db, row, job, root, images):
                     f'{_dlg_spk_s or "The speaking character"} speaks naturally with genuine emotion, crisp timing, natural lip-sync, and realistic voice: '
                     f'"{_dlg_line_s}". Finish the COMPLETE final word cleanly with a natural ~1-second breathing/reaction beat before the clip ends (NEVER cut off mid-word or mid-sentence!). '
                     f'Natural subtle ambient room/outdoor sound ONLY — strictly NO background music, NO soundtrack, NO musical score. '
+                    f'{_comedy_deadpan_lock}'
                     f'{_single_take_lock if _is_film_omni else ""}'
                     f'{effective_motion_prompt}'
                 )
@@ -1094,7 +1240,7 @@ def motion_step(db, row, job, root, images):
                 if _sung_lyr:
                     _omni_prompt = (
                         f'MUSIC VIDEO VOCAL PERFORMANCE ({_dlg_lang_s} · {_dom_i}): '
-                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (snappy, energetic 24fps live documentary motion at upbeat concert tempo — strictly NO slow-motion, NO dreamy floating movement!). '
+                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (snappy, energetic 24fps live documentary motion at upbeat concert tempo with subtle handheld shoulder-rig / Steadicam broadcast camera breath & pulsing concert spotlights — strictly NO slow-motion, NO dreamy floating movement!). '
                         f'{("VOCAL INTENSITY & EXPRESSION: " + _voc_deliv + ". ") if _voc_deliv else ""}'
                         f'Starting immediately from frame 1 at natural real-time musical speed, ONLY {_fm_s} opens their mouth and sings passionately with crisp, accurate lip movement, jaw timing, throat articulation, and authentic singing intensity matching the note (for soaring high notes: open throat, head tilted slightly back, eyes filled with raw emotion, chest breathing), singing these exact lyrics: "{_sung_lyr}". '
                         f'{"Hold the handheld microphone slightly below the chin so the lips and mouth stay clearly visible while singing. CRITICAL MOUTH LOCK: EVERY OTHER band member visible in frame (keyboardist, guitarist, percussionist, DJ) keeps their lips 100% CLOSED with ZERO singing or mouth movement — ONLY " + _fm_s + " moves their lips! All instrumentalists play briskly on the beat with feet grounded on stage (no jumping). " if _is_conc_only else ""}'
@@ -1104,14 +1250,14 @@ def motion_step(db, row, job, root, images):
                 elif _cam_t_m in {"crowd", "interior_stage"}:
                     _omni_prompt = (
                         f'LIVE CONCERT ARENA ATMOSPHERE ({_cam_t_m.replace("_", " ").upper()}{(" · " + _mus_m) if _mus_m else ""}): '
-                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (energetic upbeat 24fps documentary speed — strictly NO slow-motion!) — roaring stadium crowd with briskly waving hands and swaying phone lights, sweeping volumetric stage laser beams, overhead arena lighting trusses, and energetic broadcast camera movement (no random talking). '
+                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (energetic upbeat 24fps live broadcast documentary speed with natural sweeping crane/handheld camera breath — strictly NO slow-motion!) — roaring stadium crowd with briskly waving hands and glowing phone flashlights, sweeping volumetric stage laser beams cutting through concert haze, floating confetti/sparks, and dynamic live-arena energy (no random talking). '
                         f'{_single_take_lock}'
                         f'{_cam_c or effective_motion_prompt}'
                     )
                 else:
                     _omni_prompt = (
                         f'MUSIC VIDEO INSTRUMENTAL PERFORMANCE ({_dom_i}{(" · " + _mus_m) if _mus_m else ""}): '
-                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (snappy, energetic 24fps live documentary motion — fast rhythmic playing hands, natural head-nods on the beat, strictly NO slow-motion!) — {_fm_s} performs {_dom_i} with crisp, energetic rhythm locked to the beat{", grounded feet on stage (no jumping)" if _is_conc_only else ""}. '
+                        f'BRISK 1.00x REAL-TIME LIVE CONCERT SPEED (snappy, energetic 24fps live documentary motion with subtle pit Steadicam / handheld camera breath — fast rhythmic playing hands, natural head-nods & band chemistry on the beat, pulsing stage spotlights, strictly NO slow-motion!) — {_fm_s} performs {_dom_i} with crisp, energetic rhythm locked to the beat{", grounded feet on stage (no jumping)" if _is_conc_only else ""}. '
                         f'CRITICAL MOUTH LOCK: ALL band members keep their lips 100% CLOSED (zero singing, zero talking, zero mouth movement — pure instrumental focus). '
                         f'{_single_take_lock}'
                         f'{_cam_c or effective_motion_prompt}'
@@ -1152,9 +1298,23 @@ def motion_step(db, row, job, root, images):
                     tail_image_bytes=_tail_bytes,
                 )
             except Exception as error:
-                if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {400, 401, 403, 404, 413, 422, 429}:
+                _err_body = ""
+                _err_code = None
+                if isinstance(error, httpx.HTTPStatusError) and error.response is not None:
+                    _err_code = error.response.status_code
+                    _err_body = (error.response.text or "")[:300]
+                _err_msg = f"Shot {index + 1} ({shot_model}) submit failed: {type(error).__name__} (HTTP {_err_code}): {_err_body or str(error)[:240]}"
+                row.checkpoint = {**(row.checkpoint or {}), "last_motion_error": _err_msg}
+                if _err_code in {400, 401, 402, 403, 404, 413, 422, 429}:
                     tasks.pop(str(index), None)
                     blocked.append(index)
+                elif _err_code in {500, 502, 503, 504}:
+                    # Transient 5xx from Gemini API before any interaction ID was created: clear null task and retry cleanly
+                    tasks.pop(str(index), None)
+                    checkpoint()
+                    pending = JobPending(f"Transient Gemini Omni HTTP {_err_code} on shot {index + 1}; retrying...")
+                    pending.delay = 10
+                    raise pending
                 else:
                     uncertain = True
                 checkpoint()
@@ -1223,6 +1383,23 @@ def motion_step(db, row, job, root, images):
         index = int(position)
         path = root / f"motion-{index}.mp4"
         logical = f"workspaces/{row.workspace_id}/song-videos/{row.id}/motion-{index}.mp4"
+        if task.get("provider") == "local_vastai" or task.get("model") == "local-vastai/ltx2.5":
+            from musicstudio.media_providers import poll_local_vastai_video
+
+            try:
+                done_vast = poll_local_vastai_video(task["request_id"], path)
+            except httpx.TransportError:
+                continue
+            except ValueError as _ve_v:
+                tasks.pop(position, None)
+                row.checkpoint = {**(row.checkpoint or {}), "last_motion_error": str(_ve_v)[:400]}
+                checkpoint()
+                raise
+            if not done_vast:
+                continue
+            storage().put(logical, path.read_bytes())
+            import_motion_clip(db, row, job, path, logical, index, tasks)
+            continue
         if task.get("provider") == "gemini_omni" or task.get("model") == "gemini-omni-1.2-flash":
             from musicstudio.media_providers import poll_gemini_omni_video
             _gp_poll = provider_config().platforms.get("gemini")
@@ -1267,13 +1444,17 @@ def motion_step(db, row, job, root, images):
         pending = JobPending("Polling cinematic choreography motion requests")
         pending.delay = 5
         raise pending
+    _last_err_detail = str((row.checkpoint or {}).get("last_motion_error") or "").strip()
     if tasks:
         raise TerminalJobError(
-            "Motion submission is uncertain; known requests have been retained and no paid request will be repeated. Reconcile billing before recovery."
+            "Motion submission is uncertain; known requests have been retained and no paid request will be repeated. "
+            "Reconcile billing before recovery."
+            + (f" [{_last_err_detail}]" if _last_err_detail else "")
         )
     if blocked:
         raise TerminalJobError(
             "A motion request was rejected. Saved clips are retained; prepare a new quote for missing shots."
+            + (f" [{_last_err_detail}]" if _last_err_detail else "")
         )
     clips = list(
         db.scalars(
@@ -1336,10 +1517,13 @@ def lipsync_step(db, row, job, root, clips):
         audio_slice = _slice_shot_audio(master_audio, start_sec, shot_dur, root / f"audio-slice-{index}.mp3")
         video_https = upload_fal_file(ls_key, clip_path.read_bytes(), f"shot-{index}.mp4", "video/mp4")
         audio_https = upload_fal_file(ls_key, audio_slice.read_bytes(), f"shot-{index}.mp3", "audio/mpeg")
+        _ls_payload = {"video_url": video_https, "audio_url": audio_https}
+        if "kling-video/lipsync" not in (ls_route.model or "").lower():
+            _ls_payload["sync_mode"] = "cut_off"
         ls_req_id = submit_fal(
             ls_key,
             ls_route.model,
-            {"video_url": video_https, "audio_url": audio_https, "sync_mode": "cut_off"},
+            _ls_payload,
         )
         lipsync_tasks[str(index)] = {"request_id": ls_req_id, "model": ls_route.model}
         checkpoint()

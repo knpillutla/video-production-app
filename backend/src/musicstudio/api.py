@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from musicstudio.artifact_management import router as artifact_router
+from musicstudio.audio_studio import router as audio_studio_router
 from musicstudio.cinematic_motion import router as cinematic_motion_router
 from musicstudio.config import settings
 from musicstudio.creative_plans import router as creative_plans_router
@@ -62,6 +63,7 @@ app.add_middleware(
     https_only=settings().environment != "local",
 )
 app.include_router(artifact_router)
+app.include_router(audio_studio_router)
 app.include_router(creative_plans_router)
 app.include_router(song_workflow_router)
 app.include_router(reference_library_router)

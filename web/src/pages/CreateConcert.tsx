@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Music, Sparkles, Users } from "lucide-react";
 import { api } from "../api";
 import { Button, ErrorNotice, PageHeading } from "../components/ui";
@@ -36,6 +36,8 @@ const DURATIONS = [
   { mins: 2, label: "2 min" },
   { mins: 3, label: "3 min" },
   { mins: 5, label: "5 min (Full Concert)" },
+  { mins: 6, label: "6 min (Extended Set)" },
+  { mins: 8, label: "8 min (Rave Anthem)" },
 ];
 
 const IMAGE_MODELS = [
@@ -86,7 +88,9 @@ const CONCERT_VENUES = [
 
 export default function CreateConcert() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
+  const [sourceAudioSongId, setSourceAudioSongId] = useState(searchParams.get("sourceAudio") || "");
   const [language, setLanguage] = useState("te");
   const [culture, setCulture] = useState("Andhra Pradesh / Telangana");
   const [bandMode, setBandMode] = useState<"auto" | "existing">("auto");
@@ -101,6 +105,12 @@ export default function CreateConcert() {
   const [videoMode, setVideoMode] = useState<"still" | "motion_cinematic">("motion_cinematic");
   const [concertEditMode, setConcertEditMode] = useState<"standard" | "multicam_broadcast">("multicam_broadcast");
   const [concertVenue, setConcertVenue] = useState<string>("mega_arena_night");
+  const [concertStyle, setConcertStyle] = useState<"live_band" | "psytrance_rave" | "dj_festival" | "devotional_epic">("live_band");
+  const [concertStageSetpiece, setConcertStageSetpiece] = useState<string>("auto");
+  const [channelWatermark, setChannelWatermark] = useState<string>("");
+  const [nativeTitle, setNativeTitle] = useState<string>("");
+  const [concertStartScene, setConcertStartScene] = useState<string>("auto");
+  const [concertClimaxScene, setConcertClimaxScene] = useState<string>("auto");
   const [audioOutputFormat, setAudioOutputFormat] = useState<"wav" | "mp3">("wav");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -110,6 +120,44 @@ export default function CreateConcert() {
     staleTime: 0,
     refetchOnMount: "always",
   });
+
+  const savedAudioQuery = useQuery({
+    queryKey: ["audio-studio-tracks"],
+    queryFn: () =>
+      api<{
+        tracks: {
+          song_id: string;
+          title: string;
+          language: string;
+          music_brief: string;
+          lyrics: string;
+          status: string;
+          active_version_id: string | null;
+          duration_seconds: number | null;
+        }[];
+      }>("/audio-studio/tracks"),
+  });
+  const readyAudioTracks = (savedAudioQuery.data?.tracks || []).filter((t) => t.status === "ready" && t.active_version_id);
+  const selectedSavedAudio = readyAudioTracks.find((t) => t.song_id === sourceAudioSongId);
+
+  useEffect(() => {
+    if (!selectedSavedAudio) return;
+    if (!title.trim()) setTitle(selectedSavedAudio.title);
+    if (LANGUAGES.some((l) => l.code === selectedSavedAudio.language)) {
+      setLanguage(selectedSavedAudio.language);
+    }
+    if (selectedSavedAudio.duration_seconds && selectedSavedAudio.duration_seconds >= 25) {
+      const mins = Math.max(0.5, Math.min(8, Math.round((selectedSavedAudio.duration_seconds / 60) * 2) / 2));
+      setDurationMinutes(mins);
+    }
+    if (!concertPrompt.trim() && (selectedSavedAudio.lyrics || selectedSavedAudio.music_brief)) {
+      const parts = [
+        selectedSavedAudio.music_brief ? `Music Style: ${selectedSavedAudio.music_brief}` : "",
+        selectedSavedAudio.lyrics ? `Exact Lyrics:\n${selectedSavedAudio.lyrics}` : "",
+      ].filter(Boolean);
+      setConcertPrompt(parts.join("\n\n"));
+    }
+  }, [selectedSavedAudio?.song_id]);
 
   const savedBands: PerformerRow[] = (() => {
     const raw = bandsQuery.data;
@@ -176,13 +224,22 @@ export default function CreateConcert() {
           country: culture.trim() || langObj.defaultCulture,
           theme: "celebration",
           world: "realistic",
-          genre: `High-Voltage Eccentric ${langObj.label} DJ & Live Fusion Festival Anthem, Punchy 132 BPM Beats, Crystal-Clear Studio Vocals`,
+          genre:
+            concertStyle === "psytrance_rave"
+              ? `145 BPM Full-On ${langObj.label} Devotional Psytrance & Tribal Rave Anthem, Rolling Basslines, Damru & Dhol Drops, Hypnotic Sanskrit/Regional Chants`
+              : concertStyle === "dj_festival"
+                ? `136 BPM Mainstage ${langObj.label} Festival EDM & Live Percussion Rave, Massive Bass Drops, Euphoric Synth Leads`
+                : concertStyle === "devotional_epic"
+                  ? `Grand Cinematic ${langObj.label} Devotional Epic Duet (Power Male + Soaring Female Vocals), Thunderous War Drums, Shankh, Damru & Orchestral Brass`
+                  : `High-Voltage Eccentric ${langObj.label} DJ & Live Fusion Festival Anthem, Punchy 132 BPM Beats, Crystal-Clear Studio Vocals`,
           mood: "mass_beats",
           image_style: "realistic_grandeur",
           spiritual_image_engine: imageEngine,
           audio_output_format: audioOutputFormat,
           spiritual_visual_mode: "multi_scene",
           performer_id: chosenBand ? chosenBand.id : null,
+          source_audio_song_id: selectedSavedAudio ? selectedSavedAudio.song_id : null,
+          source_audio_version_id: selectedSavedAudio ? selectedSavedAudio.active_version_id : null,
           custom_theme: `CONCERT PRODUCTION (${langObj.label} · ${culture})\n\n${bandLine}\n\n${userIdea}`,
           additional_instructions: concertInstructions,
           duration_mode: "manual",
@@ -197,6 +254,12 @@ export default function CreateConcert() {
           enable_lip_sync: false,
           concert_edit_mode: concertEditMode,
           concert_venue: concertVenue,
+          concert_style: concertStyle,
+          concert_stage_setpiece: concertStageSetpiece,
+          channel_watermark: channelWatermark.trim(),
+          native_title: nativeTitle.trim(),
+          concert_start_scene: concertStartScene,
+          concert_climax_scene: concertClimaxScene,
         }),
       });
       return created;
@@ -225,6 +288,57 @@ export default function CreateConcert() {
 
       <section className="panel" style={{ padding: "1.2rem" }}>
         <div style={{ display: "grid", gap: "1rem" }}>
+          {/* Reuse Saved Audio Track (Optional — skips Suno · $0) */}
+          <div
+            style={{
+              padding: "0.75rem 0.9rem",
+              borderRadius: "10px",
+              border: selectedSavedAudio ? "1.5px solid #4f772d" : "1px solid rgba(0,0,0,0.12)",
+              background: selectedSavedAudio ? "rgba(79,119,45,0.08)" : "rgba(0,0,0,0.02)",
+              display: "grid",
+              gap: "0.35rem",
+            }}
+          >
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem", margin: 0 }}>
+              <strong>Reuse Saved Audio Track (Optional · Skip Suno · $0)</strong>
+              <select
+                value={sourceAudioSongId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSourceAudioSongId(nextId);
+                  const found = readyAudioTracks.find((t) => t.song_id === nextId);
+                  if (found) {
+                    setTitle(found.title);
+                    if (LANGUAGES.some((l) => l.code === found.language)) setLanguage(found.language);
+                    if (found.duration_seconds && found.duration_seconds >= 25) {
+                      setDurationMinutes(Math.max(0.5, Math.min(8, Math.round((found.duration_seconds / 60) * 2) / 2)));
+                    }
+                    const parts = [
+                      found.music_brief ? `Music Style: ${found.music_brief}` : "",
+                      found.lyrics ? `Exact Lyrics:\n${found.lyrics}` : "",
+                    ].filter(Boolean);
+                    if (parts.length) setConcertPrompt(parts.join("\n\n"));
+                  }
+                }}
+                style={{ margin: 0 }}
+              >
+                <option value="">Generate fresh Suno audio in this concert (~$0.25)</option>
+                {readyAudioTracks.map((t) => (
+                  <option key={t.song_id} value={t.song_id}>
+                    {t.title} ({t.language.toUpperCase()}
+                    {t.duration_seconds ? ` · ${Math.floor(t.duration_seconds / 60)}:${String(Math.round(t.duration_seconds % 60)).padStart(2, "0")}` : ""}
+                    ) — Skip Suno ($0)
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedSavedAudio && (
+              <small style={{ color: "#1b4332", fontWeight: 600 }}>
+                ✓ Reusing "{selectedSavedAudio.title}" MP3 + lyrics — Music / MP3 stage will be Completed automatically ($0 Suno spend)!
+              </small>
+            )}
+          </div>
+
           {/* Row 1: Language & Culture */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem" }}>
             <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
@@ -463,6 +577,115 @@ export default function CreateConcert() {
                   : concertVenue === "mega_arena_night"
                     ? "Classic night concert arena with lasers & confetti — great for baseline testing; switch to Auto or any outdoor venue for variety."
                     : "Locks the Stage Hero, Multi-Cam cameras, lighting, and crowd atmosphere to this exact venue & time of day."}
+              </span>
+            </label>
+
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
+              <strong>Performance Style</strong>
+              <select
+                value={concertStyle}
+                onChange={(e) => setConcertStyle(e.target.value as "live_band" | "psytrance_rave" | "dj_festival" | "devotional_epic")}
+              >
+                <option value="live_band">Live Band &amp; Lead Vocalist (2–3s Cuts + Kling LipSync)</option>
+                <option value="psytrance_rave">Psytrance / Devotional Rave (145 BPM Rapid Cuts · Dust/Ash Impact · $0 LipSync)</option>
+                <option value="dj_festival">EDM / DJ Mainstage Festival (Tomorrowland Lasers &amp; Drops · $0 LipSync)</option>
+                <option value="devotional_epic">Devotional Epic (Duet Male+Female Singers + Colossal Mythic VFX · T-Series Scale)</option>
+              </select>
+              <span style={{ fontSize: "0.78rem", color: "#6b7280" }}>
+                {concertStyle === "live_band"
+                  ? "Multi-cam live band broadcast with vocal close-ups synced via Kling LipSync."
+                  : concertStyle === "devotional_epic"
+                    ? "40% firelit Duet Singers (gender-routed Kling LipSync) + 60% colossal 0.78x slow-mo Mythic VFX spectacle in Storm & Fire CinemaScope!"
+                    : "High-voltage dark festival rave with rapid 1.3–2.2s beat-drop cuts, exploding drumhead dust/sparks, monumental setpieces, and $0 lip-sync cost."}
+              </span>
+            </label>
+
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
+              <strong>Stage Setpiece / Architecture</strong>
+              <select
+                value={concertStageSetpiece}
+                onChange={(e) => setConcertStageSetpiece(e.target.value)}
+              >
+                <option value="auto">Auto (Matches Venue &amp; Style)</option>
+                <option value="trishul_damru_rave">Monumental Trishul &amp; Damru Rave Stage (Steel-Blue Beams, Ash &amp; Silhouette)</option>
+                <option value="mythic_storm_ghat">Colossal Mythic Storm Clouds &amp; Blazing Torch Ghat (T-Series VFX Epic)</option>
+                <option value="tomorrowland_temple">Tomorrowland Mythic Temple Megastructure (Carved Stone, Fire Bowls &amp; Lasers)</option>
+                <option value="goa_jungle_rave">Goa Psytrance Jungle / Bonfire Arena (Sacred Mandalas &amp; UV Haze)</option>
+                <option value="cyberpunk_megastructure">Cyberpunk Industrial Neon Megastructure (Steel Trusses &amp; Strobe Tunnels)</option>
+                <option value="classic_led_arena">Classic Stadium LED Stage</option>
+              </select>
+              <span style={{ fontSize: "0.78rem", color: "#6b7280" }}>
+                Replaces generic pop LED walls with a towering custom architectural festival stage centerpiece.
+              </span>
+            </label>
+
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
+              <strong>Channel Watermark &amp; Native Poster Title (optional · $0)</strong>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem" }}>
+                <input
+                  type="text"
+                  value={channelWatermark}
+                  onChange={(e) => setChannelWatermark(e.target.value)}
+                  placeholder="Watermark (e.g. WGM STUDIOS)"
+                  maxLength={28}
+                />
+                <input
+                  type="text"
+                  value={nativeTitle}
+                  onChange={(e) => setNativeTitle(e.target.value)}
+                  placeholder="Native script (e.g. शिव तांडव)"
+                  maxLength={32}
+                />
+              </div>
+              <span style={{ fontSize: "0.78rem", color: "#6b7280" }}>
+                Adds a subtle top-right watermark on the 4K master + bilingual poster typography on the auto-generated viral thumbnail.
+              </span>
+            </label>
+
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
+              <strong>Start Scene (Opening Shot)</strong>
+              <select
+                value={concertStartScene}
+                onChange={(e) => setConcertStartScene(e.target.value)}
+              >
+                <option value="auto">Auto (Randomly Selected per Concert · YPP Safe)</option>
+                <option value="lead_closeup">Singer Close-Up (Tight 85mm Hero)</option>
+                <option value="lead_side_closeup">Singer Side Close-Up (3/4 Profile Bokeh)</option>
+                <option value="lead_pull_out">Singer Close-Up → Dolly-Out Stage Reveal</option>
+                <option value="stage_full_band">Stage with All Band Members (Medium-Wide)</option>
+                <option value="arena_back_long">Long Shot from Back of Arena → Dolly-In to Center Stage</option>
+                <option value="aerial_back_to_stage">Sweeping Aerial Drone Fly-In (Back of Arena → Over Audience → Front Stage)</option>
+                <option value="reverse_crowd_reveal">Behind-the-Band Reverse → Lasers &amp; Glowing Crowd</option>
+                <option value="crowd_ignition">Cheering Crowd Anticipation → Beat Drop into Band</option>
+              </select>
+              <span style={{ fontSize: "0.78rem", color: "#6b7280" }}>
+                {concertStartScene === "auto"
+                  ? "Randomly picks a fresh opening hook on every concert so consecutive videos never start the same way."
+                  : "Locks Cut 1 of the Camera Choreography Script to this exact opening shot."}
+              </span>
+            </label>
+
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.86rem" }}>
+              <strong>Climax Scene (Peak Beat Drop)</strong>
+              <select
+                value={concertClimaxScene}
+                onChange={(e) => setConcertClimaxScene(e.target.value)}
+              >
+                <option value="auto">Auto (Randomly Selected per Concert · YPP Safe)</option>
+                <option value="spider_cam_tl">Back Top-Left Rafters Spider-Cam Swoop → Center Stage</option>
+                <option value="balcony_jib_tr">Back Top-Right Balcony Jib Sweep → Full Band</option>
+                <option value="orbit_180_singer">180° High-Voltage Steadicam Orbit Around Singer</option>
+                <option value="orbit_360_stadium">Wide 360° Stadium Orbit Around Center Stage</option>
+                <option value="pit_dolly_rush">Low-Angle Pit Dolly Rush Past Front-Row Hands</option>
+                <option value="crane_pull_out">Soaring Crane Pull-Out (Center Stage → Rafters)</option>
+                <option value="rear_stage_rise">Rear-Stage Crane Rise Over Band → Confetti &amp; Crowd</option>
+                <option value="aerial_back_to_stage">Sweeping Aerial Drone Fly-In (Back of Arena → Over Audience → Front Stage)</option>
+                <option value="aerial_stage_to_back">Sweeping Aerial Drone Pull-Back (Front Stage → Over Audience → Back of Arena)</option>
+              </select>
+              <span style={{ fontSize: "0.78rem", color: "#6b7280" }}>
+                {concertClimaxScene === "auto"
+                  ? "Randomly selects 2 high-voltage climax cameras from all 9 stadium & aerial drone angles on >1 min concerts."
+                  : "Locks this exact high-voltage climax camera for Act 4–5 peak chorus drops."}
               </span>
             </label>
 

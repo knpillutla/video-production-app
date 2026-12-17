@@ -590,12 +590,23 @@ def youtube_workflow_upload_job(job_id: uuid.UUID, attempt: int = 1):
 
         cp = dict(row.checkpoint or {})
         pkg = cp.get("youtube_package") or {}
+        _is_native_short = str(cp.get("delivery_format") or "").strip().lower() == "short" or bool(
+            (cp.get("youtube_short") or {}).get("is_native_short")
+        )
+        if _is_native_short and video_kind == "long":
+            video_kind = "short"
         if video_kind == "short":
             sh = cp.get("youtube_short") or {}
-            asset_id_str = sh.get("asset_id")
-            title = (pkg.get("shorts_title") or f"{row.title} #Shorts")[:100]
-            description = (pkg.get("shorts_description") or f"{row.title} #Shorts")[:4900]
-            tags = list(pkg.get("shorts_tags") or pkg.get("tags") or [])[:25]
+            asset_id_str = sh.get("asset_id") or (str(row.video_asset_id) if (_is_native_short and row.video_asset_id) else None)
+            _raw_sh_title = str(pkg.get("shorts_title") or pkg.get("primary_title") or row.title or "").strip()
+            if "#shorts" not in _raw_sh_title.lower():
+                _raw_sh_title = f"{_raw_sh_title[:92].rstrip()} #Shorts"
+            title = _raw_sh_title[:100]
+            _raw_sh_desc = str(pkg.get("shorts_description") or pkg.get("description") or row.title or "").strip()
+            if "#shorts" not in _raw_sh_desc.lower():
+                _raw_sh_desc = f"{_raw_sh_desc}\n\n#Shorts"
+            description = _raw_sh_desc[:4900]
+            tags = list(pkg.get("shorts_tags") or pkg.get("tags") or ["Shorts", "YouTubeShorts"])[:25]
         elif video_kind == "broadcast":
             ext = cp.get("extended_broadcast") or {}
             asset_id_str = ext.get("asset_id")

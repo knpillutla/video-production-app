@@ -10,7 +10,7 @@ from musicstudio.db import engine
 from musicstudio.models import Asset, CreativePlan, Job, MusicGeneration, Song, SongVersion
 from musicstudio.music import budget
 from musicstudio.music_jobs import TerminalJobError
-from musicstudio.music_providers import fetch_audio, poll_musicapi, submit
+from musicstudio.music_providers import effective_tags, fetch_audio, poll_musicapi, submit, submit_musicapi_extend
 from musicstudio.providers import music_configuration, provider_config
 from musicstudio.security import authorized_job
 from musicstudio.storage import checksum, storage
@@ -119,13 +119,78 @@ def music_job(identifier):
                     db.commit()
                     raise JobPending()
                 outputs = []
+                _req_dur_s = int((row.payload or {}).get("duration_seconds") or 0)
+                _ext_bytes_0 = None
+                # True 6-8 min continuous Suno chaining: when user requested >= 300s (5-8 min) and Suno's first
+                # clip is significantly shorter, auto-extend clip 0 via MusicAPI `extend_music` (idempotent via extend_task_id)
+                if _req_dur_s >= 300 and tracks and tracks[0].get("clip_id"):
+                    try:
+                        import subprocess as _sp_ext
+                        import tempfile as _tf_ext
+                        import time as _t_ext
+
+                        _base_b0 = fetch_audio(tracks[0]["audio_url"], platform.media_hosts)
+                        with _tf_ext.TemporaryDirectory() as _td_e:
+                            _p1 = Path(_td_e) / "part1.mp3"
+                            _p1.write_bytes(_base_b0)
+                            _d1_s = float(
+                                _sp_ext.check_output(
+                                    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(_p1)],
+                                    timeout=15,
+                                ).decode().strip() or 0.0
+                            )
+                            if 60.0 <= _d1_s < (_req_dur_s - 45):
+                                _ext_tid = str((row.response_data or {}).get("extend_task_id") or "")
+                                if not _ext_tid:
+                                    _ext_tid = submit_musicapi_extend(
+                                        platform.api_key.get_secret_value(),
+                                        row.provider["model"],
+                                        tracks[0]["clip_id"],
+                                        int(max(30, _d1_s - 10)),
+                                        row.payload.get("title") or "",
+                                        effective_tags(row.payload),
+                                        "[Breakdown Build]\n[Explosive Final Drop & Climax]\n[Outro]",
+                                        bool(row.payload.get("instrumental")),
+                                    )
+                                    row.response_data = {**(row.response_data or {}), "extend_task_id": _ext_tid}
+                                    db.commit()
+                                _ext_tracks = None
+                                _t_e0 = _t_ext.monotonic()
+                                while _t_ext.monotonic() - _t_e0 < 240.0:
+                                    _ext_tracks = poll_musicapi(platform.api_key.get_secret_value(), _ext_tid)
+                                    if _ext_tracks is not None:
+                                        break
+                                    _t_ext.sleep(5.0)
+                                if _ext_tracks and _ext_tracks[0].get("audio_url"):
+                                    _p2 = Path(_td_e) / "part2.mp3"
+                                    _p2.write_bytes(fetch_audio(_ext_tracks[0]["audio_url"], platform.media_hosts))
+                                    _p_out = Path(_td_e) / "chained.mp3"
+                                    _cut_pt = round(max(30.0, _d1_s - 10.0), 2)
+                                    _sp_ext.run(
+                                        [
+                                            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                                            "-i", str(_p1), "-i", str(_p2),
+                                            "-filter_complex",
+                                            f"[0:a]atrim=0:{_cut_pt:.2f},asetpts=PTS-STARTPTS[a1];"
+                                            f"[1:a]asetpts=PTS-STARTPTS[a2];"
+                                            f"[a1][a2]acrossfade=d=2.0:c1=tri:c2=tri[aout]",
+                                            "-map", "[aout]", "-c:a", "libmp3lame", "-b:a", "320k",
+                                            str(_p_out),
+                                        ],
+                                        check=True, timeout=60,
+                                    )
+                                    if _p_out.exists() and _p_out.stat().st_size > 50000:
+                                        _ext_bytes_0 = _p_out.read_bytes()
+                    except Exception:
+                        _ext_bytes_0 = None
                 for index, track in enumerate(tracks):
+                    _aud_b = _ext_bytes_0 if (index == 0 and _ext_bytes_0 is not None) else fetch_audio(track["audio_url"], platform.media_hosts)
                     outputs.append(
                         store_output(
                             row,
                             index,
-                            fetch_audio(track["audio_url"], platform.media_hosts),
-                            {"clip_id": track["clip_id"], "model_reported": track["model_reported"]},
+                            _aud_b,
+                            {"clip_id": track["clip_id"], "model_reported": track["model_reported"], "extended_chain": bool(index == 0 and _ext_bytes_0 is not None)},
                             audio_format=_target_audio_fmt,
                         )
                     )

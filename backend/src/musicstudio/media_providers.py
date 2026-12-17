@@ -37,7 +37,7 @@ MODELS = {
         "fal-ai/veo3.1/fast/image-to-video",
         "fal-ai/veo3.1/fast/first-last-frame-to-video",
     },
-    "lip_sync": {"fal-ai/sync-lipsync/v2"},
+    "lip_sync": {"fal-ai/kling-video/lipsync/audio-to-video", "fal-ai/sync-lipsync/v2"},
     "audio": {"fal-ai/mmaudio-v2"},
 }
 
@@ -311,5 +311,201 @@ def download_media(url, hosts, path, limit=128 * 1024 * 1024):
                     if size > limit:
                         raise ValueError("Provider result exceeds supported size")
                     output.write(chunk)
+
+
+_VAST_URL_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def resolve_local_vastai_config(*, force_refresh: bool = False) -> tuple[str, str]:
+    """Resolve (base_url, api_key) for the self-hosted Vast.ai LTX-2.5 REST API.
+
+    Uses `platforms['local-vastai'].base_url` if explicitly set; otherwise auto-discovers
+    the live `public_ipaddr:HostPort` of the tracked instance in read-only `/run/vast-setup`
+    (`.vast_instance_state.json` + `config.toml`), matching `vast-ai-setup/api/test_api_client.py`.
+    """
+    import json as _json_v
+    import time as _time_v
+    import tomllib as _tomllib_v
+    from musicstudio.providers import provider_config
+
+    plat = provider_config().platforms.get("local-vastai")
+    if not plat:
+        raise ValueError("Platform 'local-vastai' is not configured in providers.local.json")
+    api_key = plat.api_key.get_secret_value().strip() if plat.api_key else ""
+    if plat.base_url and plat.base_url.strip():
+        return plat.base_url.strip().rstrip("/"), api_key
+
+    env_name = (plat.vast_env or "prod").strip() or "prod"
+    port = int(plat.vast_port or 8080)
+    cache_key = f"{env_name}:{port}"
+    now = _time_v.monotonic()
+    if not force_refresh and cache_key in _VAST_URL_CACHE:
+        ts, cached_url = _VAST_URL_CACHE[cache_key]
+        if now - ts < 60.0 and cached_url:
+            return cached_url, api_key
+
+    state_dir = Path(plat.state_dir or "/run/vast-setup")
+    cfg_path = state_dir / "config.toml"
+    state_path = state_dir / ".vast_instance_state.json"
+    if not cfg_path.exists() or not state_path.exists():
+        raise ValueError(
+            f"local-vastai auto-discovery files missing in {state_dir} "
+            "(set platforms['local-vastai'].base_url or mount vast-ai-setup read-only)."
+        )
+
+    cfg_data = _tomllib_v.loads(cfg_path.read_text(encoding="utf-8"))
+    account = cfg_data.get("account") or {}
+    vast_api_key = str(account.get("api_key") or "").strip()
+    vast_api_base = str(account.get("api_base_url") or "https://console.vast.ai/api/v0").rstrip("/")
+    state_data = _json_v.loads(state_path.read_text(encoding="utf-8"))
+    instances = state_data.get("instances") if isinstance(state_data, dict) else []
+    tracked = [item for item in (instances or []) if isinstance(item, dict) and item.get("env") == env_name]
+    if not tracked:
+        raise ValueError(f"No tracked '{env_name}' Vast.ai instance found in {state_path}.")
+
+    inst_id = int(tracked[-1]["id"])
+    headers = {"Accept": "application/json"}
+    if vast_api_key:
+        headers["Authorization"] = f"Bearer {vast_api_key}"
+    with httpx.Client(timeout=20, follow_redirects=True) as client:
+        r = client.get(f"{vast_api_base}/instances/{inst_id}/", headers=headers)
+        r.raise_for_status()
+        data = r.json()
+    inst = data.get("instances") if isinstance(data, dict) and isinstance(data.get("instances"), dict) else data
+    public_ip = (inst or {}).get("public_ipaddr") if isinstance(inst, dict) else None
+    mapped = ((inst or {}).get("ports") or {}).get(f"{port}/tcp") if isinstance(inst, dict) else None
+    if public_ip and isinstance(mapped, list) and mapped and mapped[0].get("HostPort"):
+        url = f"http://{public_ip}:{mapped[0]['HostPort']}"
+    else:
+        raise ValueError(
+            f"Vast.ai instance {inst_id} ({env_name}) has no mapped public port {port}/tcp "
+            "(instance may be stopped or still booting)."
+        )
+    _VAST_URL_CACHE[cache_key] = (now, url)
+    return url, api_key
+
+
+def is_local_vastai_configured() -> bool:
+    """True when `local-vastai` platform is present with either an explicit `base_url` or `state_dir`."""
+    try:
+        from musicstudio.providers import provider_config
+
+        plat = provider_config().platforms.get("local-vastai")
+        if not plat:
+            return False
+        if plat.base_url and plat.base_url.strip():
+            return True
+        if plat.state_dir and Path(plat.state_dir).exists():
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def submit_local_vastai_video(
+    prompt: str,
+    *,
+    image_bytes: bytes | None = None,
+    duration_seconds: int = 5,
+    style: str = "none",
+    image_strength: float = 1.0,
+    seed: int = 42,
+    disable_audio: bool = False,
+    audio_bytes: bytes | None = None,
+    audio_start_time: float = 0.0,
+    audio_filename: str = "audio.wav",
+) -> str:
+    """Submit an async LTX-2.5 video generation job to the self-hosted Vast.ai REST API."""
+    base_url, api_key = resolve_local_vastai_config()
+    dur_clamped = max(1, min(12, int(duration_seconds or 5)))
+    clean_prompt = str(prompt or "").strip()[:1950] or "Cinematic live-action shot with smooth natural motion."
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    def _post_once(dur_val: int) -> httpx.Response:
+        with httpx.Client(timeout=90, follow_redirects=False) as client:
+            if audio_bytes:
+                files: dict[str, tuple[str, bytes, str]] = {
+                    "audio": (audio_filename, audio_bytes, "application/octet-stream"),
+                }
+                if image_bytes:
+                    files["image"] = ("keyframe.png", image_bytes, "image/png")
+                data_fields = {
+                    "prompt": clean_prompt,
+                    "style": style or "none",
+                    "duration": str(dur_val),
+                    "audio_start_time": f"{max(0.0, float(audio_start_time)):.3f}",
+                    "seed": str(int(seed or 42)),
+                }
+                return client.post(f"{base_url}/jobs/audio", headers=headers, data=data_fields, files=files)
+            if image_bytes:
+                data_fields = {
+                    "prompt": clean_prompt,
+                    "style": "none",
+                    "duration": str(dur_val),
+                    "image_strength": f"{max(0.1, min(1.0, float(image_strength or 1.0))):.2f}",
+                    "seed": str(int(seed or 42)),
+                    "disable_audio": "true" if disable_audio else "false",
+                }
+                files = {"image": ("keyframe.png", image_bytes, "image/png")}
+                return client.post(f"{base_url}/jobs/image", headers=headers, data=data_fields, files=files)
+            payload = {
+                "model": "ltx-2.5",
+                "prompt": clean_prompt,
+                "duration": dur_val,
+                "style": style or "realistic",
+                "seed": int(seed or 42),
+                "disable_audio": bool(disable_audio),
+            }
+            return client.post(f"{base_url}/jobs", headers=headers, json=payload)
+
+    r = _post_once(dur_clamped)
+    if r.status_code == 422 and dur_clamped > 10:
+        # Graceful compatibility fallback if the Vast.ai API container still enforces le=10
+        r = _post_once(10)
+    r.raise_for_status()
+    data = r.json()
+    job_id = str(data.get("job_id") or "").strip()
+    if not job_id:
+        raise ValueError(f"local-vastai returned no job_id: {str(data)[:240]}")
+    return job_id
+
+
+def poll_local_vastai_video(job_id: str, out_path: Path) -> bool:
+    """Poll a local-vastai LTX-2.5 job; downloads MP4 to out_path and returns True when complete."""
+    base_url, api_key = resolve_local_vastai_config()
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    with httpx.Client(timeout=120, follow_redirects=False) as client:
+        r = client.get(f"{base_url}/jobs/{job_id}", headers=headers)
+        if r.status_code in {429, 500, 502, 503, 504}:
+            return False
+        r.raise_for_status()
+        data = r.json()
+        st = str(data.get("status") or "").strip().lower()
+        if st in {"queued", "running", "pending", ""}:
+            return False
+        if st == "failed":
+            err = str(data.get("error") or "Unknown LTX-2.5 error")[:600]
+            raise ValueError(f"local-vastai LTX-2.5 job '{job_id}' failed: {err}")
+        if st != "completed":
+            return False
+
+        dl_headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        with client.stream("GET", f"{base_url}/jobs/{job_id}/download", headers=dl_headers) as dl:
+            dl.raise_for_status()
+            tmp = out_path.with_suffix(".tmp.mp4")
+            with tmp.open("wb") as fh:
+                for chunk in dl.iter_bytes():
+                    fh.write(chunk)
+            if tmp.stat().st_size < 4096:
+                tmp.unlink(missing_ok=True)
+                raise ValueError(f"local-vastai returned empty MP4 for job '{job_id}'")
+            tmp.replace(out_path)
+        return True
+
 
 

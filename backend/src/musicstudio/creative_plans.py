@@ -78,7 +78,7 @@ class ShotModelPlan(Input):
     camera_movements: list[str]
     playback_mode: Literal["normal", "pingpong", "slowmo", "reverse"]
     reverse_from_shot: int | None = Field(ge=1, le=180)
-    clip_duration_seconds: Literal[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    clip_duration_seconds: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     hold_last_frame_seconds: int = Field(ge=0, le=20)
     chain_to_next: bool
     speed_ramp: Literal["none", "impact_slowmo"]
@@ -401,7 +401,7 @@ class GeneratedBrief(Input):
     lyrics_brief: str = Field(min_length=5, max_length=6000)
     music_brief: str = Field(min_length=5, max_length=600)
     image_brief: str = Field(min_length=5, max_length=6000)
-    choreography_plan: list[ShotModelPlan] = Field(default_factory=list, min_length=0, max_length=180)
+    choreography_plan: list[ShotModelPlan] = Field(min_length=0, max_length=180)
 
 
 class CreativeSelection(SceneOptions):
@@ -515,6 +515,12 @@ class CreativeSelection(SceneOptions):
     audio_output_format: Literal["wav", "mp3"] = "wav"
     concert_edit_mode: Literal["standard", "multicam_broadcast"] = "standard"
     concert_venue: str = "mega_arena_night"
+    concert_style: str = "live_band"
+    concert_stage_setpiece: str = "auto"
+    channel_watermark: str = ""
+    native_title: str = ""
+    concert_start_scene: str = "auto"
+    concert_climax_scene: str = "auto"
     scene_beats_outline: str = Field(default="", max_length=4000)
     spiritual_visual_mode: Literal["multi_scene", "single_image_motion", "single_image_360", "single_image_3d_orbit", "single_image_local_vfx"] = "multi_scene"
     storytelling_audio_mode: Literal["tts_builtin_bgm", "suno_bgm", "suno_bgm_tts", "suno_pure_bgm"] = "tts_builtin_bgm"
@@ -546,10 +552,16 @@ class CreativeSelection(SceneOptions):
     extended_broadcast_enabled: bool = False
     extended_broadcast_minutes: int = Field(default=15, ge=5, le=180)
     series_parent_plan_id: uuid.UUID | None = None
+    source_audio_song_id: uuid.UUID | None = None
+    source_audio_version_id: uuid.UUID | None = None
     companion_language: str = Field(default="", max_length=20)
     dialogue_audio_mode: Literal["native_omni", "locked_tts_lipsync"] = "native_omni"
     series_title: str = Field(default="", max_length=120)
     episode_number: int | None = Field(default=None, ge=1, le=99)
+    story_genre: str = Field(default="", max_length=40)
+    comedy_track: bool = False
+    delivery_format: Literal["long", "short"] = "long"
+    aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     reference_sources: str = Field(default="", max_length=4000)
 
 
@@ -749,6 +761,166 @@ RULES (100% UNIVERSAL ACROSS ALL GENRES, CULTURES, AND STYLES):
 Return ONLY valid JSON matching the DiscoveryReport schema."""
 
 
+COMEDY_STEP0_OVERRIDE = """
+
+MANDATORY COMEDY SKIT MODE OVERRIDE (STRICT FORMAT ISOLATION — APPLIES ONLY TO COMEDY SKITS):
+- EXPLICITLY PRESERVE comedic exaggeration, regional slang, sarcasm, absurd escalation, and slapstick physical actions from the user's input.
+- STRICT RULE: Do NOT rewrite the premise into a motivational message, poetic summary, sentimental life lesson, or serious drama! Keep the tone absurd, punchy, and grounded in everyday relatable humor.
+- For `angles`, deliver 3 sharp, laugh-out-loud comedic angles (e.g., ego-clash escalation, deadpan bureaucratic/everyday absurdity, and slapstick reversal) — NEVER inspirational or tearjerker angles.
+- For `core_moral_or_takeaway`, write the **ironic comedic punchline / twist payoff** (NEVER a wholesome moral or life lesson!).
+"""
+
+COMEDY_STEP1_OVERRIDE = """
+
+MANDATORY COMEDY SKIT MODE OVERRIDE (STRICT FORMAT ISOLATION — APPLIES ONLY TO COMEDY SKITS):
+- EXPLICITLY PRESERVE comedic exaggeration, regional slang, sarcasm, and slapstick physical actions from the user's input inside `enriched_story_prompt` and character descriptions.
+- STRICT RULE: Do NOT rewrite the premise into a motivational message, poetic summary, or serious drama! Keep the tone absurd, punchy, and grounded in everyday relatable humor.
+- NEVER soften or sanitize the user's jokes, roasts, or physical gags.
+- For `closing_epilogue_line`, write a short deadpan comedic button/tag (or leave it minimal/ironic) — NEVER a poetic proverb or wholesome life lesson!
+- IF `direct_script_passthrough` IS TRUE IN THE INPUT: Preserve EVERY character, dialogue exchange, joke, punchline, and `[action cue]` from `user_direct_script` WORD-FOR-WORD inside `enriched_story_prompt` without rewriting or altering the comedic premise!
+"""
+
+COMEDY_STEP2_OVERRIDE = """
+
+MANDATORY COMEDY SKIT MODE OVERRIDE (STRICT FORMAT ISOLATION — APPLIES ONLY TO COMEDY SKITS):
+1. RAW SPOKEN CONVERSATIONAL SLANG: Write ALL dialogue in raw, spoken, street-smart conversational language matching the selected target language (e.g., natural Hyderabad/Andhra Telugu slang for Telugu, street-smart Mumbai/Delhi Hindi for Hindi, natural Chennai Tamil for Tamil — NEVER formal textbook, literary, or news-anchor translations!).
+2. STRAIGHT MAN VS. CONFIDENT IDIOT + RAPID ESCALATION: Anchor the scene on a sharp "Straight Man vs. Confident Idiot" dynamic with rapid comedic escalation where every attempt to fix or justify the situation makes it hilariously worse.
+3. TWO-LINE PUNCHLINE / PHYSICAL CUE RHYTHM: Ensure EVERY 2 lines of dialogue end with a sharp punchline, sarcastic comparison, or clear physical reaction cue `[in brackets]` (e.g., `[slams phone on table]`, `[stares deadpan into camera]`, `[chokes on chai]`).
+4. ENDING RULE (ZERO MORALS): NEVER end on a wholesome moral, heartfelt hug, or life lesson! ALWAYS end on a sudden comedic twist, awkward silence, or slapstick payoff.
+5. DIRECT SCRIPT PASSTHROUGH (WHEN `direct_script_passthrough` IS TRUE): Preserve the user's exact original dialogue lines, jokes, punchlines, and `[action cues]` from `user_direct_script` WORD-FOR-WORD across `scene_beats` — break them cleanly into timed beats without rewriting, softening, or moralizing the user's script!
+"""
+
+
+COMEDY_AUTO_TROPE_STEP0_OVERRIDE = """
+
+AUTO-TROPE & CULTURAL CONTEXT ENGINE (BLANK / 1-LINE COMEDY INPUT):
+- The user left the Story theme/script minimal or blank. Automatically invent a FRESH, ultra-relatable, everyday comedy premise tailored specifically to the selected `language` and `culture` (NEVER repeat any topic in `recent_workspace_stories`!):
+  * Telugu: middle-class Hyderabad/Andhra family arguments, comparing kids to "Sharma's son" or a neighbor's US-returned cousin, Hyderabad biryani debates, IT job/appraisal/traffic struggles, tea-stall bluffing.
+  * Hindi: Delhi/Mumbai flatmate chaos, strict parents, chaotic wedding/rishta drama, auto-rickshaw/office politics.
+  * Tamil / Kannada / Malayalam / Punjabi / Bengali: authentic hyper-local neighborhood, family, hostel, or office absurdities native to that region.
+  * English: relatable roommate, workplace, landlord, or dating absurdities.
+- AUTO-SELECT ONE PROVEN COMEDY FORMULA and name it explicitly in `storytelling_device`:
+  1. "The Straight Man vs. Confident Idiot"
+  2. "Rapid Escalation over a Tiny Problem"
+  3. "Misunderstanding Spiral"
+- STRICT RULE: Output raw comedic hooks, sharp local cultural references, and punchy conflict — NEVER generic Western sitcom clichés, poetic summaries, or motivational themes!
+"""
+
+COMEDY_AUTO_BIBLE_STEP1_OVERRIDE = """
+
+AUTO-CHARACTER BIBLE & VISUAL SLAPSTICK ENGINE (COMEDY SKIT):
+- If the user did NOT provide detailed character descriptions, automatically generate a crisp **2-to-3 Character Bible** in `characters` matching the selected `language` & `culture`:
+  * Assign authentic, culturally fitting names, realistic ages, relatable everyday outfits, and **distinct contrasting personalities** (e.g., one hyper-dramatic/sarcastic realist vs. one shamelessly lazy, oblivious, or overconfident bluffer).
+  * Assign **EACH character a concrete signature physical prop** in `signature_props` (e.g., folded newspaper, steel tea cup/tumbler, chappal/slipper, smartphone, kitchen spatula, TV remote, calculator) specifically to enable visual slapstick cues in Step 2 & Step 3!
+- SIMPLE CONSISTENT EVERYDAY SETTING: Lock ONE simple, grounded everyday location in `world_and_era_canon` (e.g., middle-class apartment living room, local street-corner tea stall, cramped office cubicle) that requires zero complex camera movements so visual continuity stays rock-solid.
+- 3-BEAT TWIST STRUCTURE: Explicitly lay out `enriched_story_prompt` using the **3-Beat Twist Structure**:
+  * Beat 1 (Setup): Drop straight into the everyday conflict/absurd claim.
+  * Beat 2 (Absurd Justification): Rapid escalation & shameless confident-idiot excuses using their signature props.
+  * Beat 3 (Slapstick / Twist Ending): Sudden comedic reversal, deadpan awkward silence, or slapstick payoff (ZERO morals!).
+"""
+
+COMEDY_AUTO_TWIST_STEP2_OVERRIDE = """
+
+AUTO-CHARACTER BIBLE + 3-BEAT TWIST STRUCTURE (COMEDY SKIT):
+- Faithfully use the **Auto-Character Bible** (2–3 contrasting characters + their exact signature physical props like steel tea cup, newspaper, chappal, phone, spatula) and the **single locked everyday setting** from `production_blueprint` across ALL `scene_beats`.
+- Follow the **3-Beat Twist Structure** (`Setup → Absurd Justification → Slapstick/Twist Ending`) tightly, weaving each character's signature prop into `[physical reaction cues]` and ending on a sudden comedic twist, awkward silence, or slapstick payoff!
+"""
+
+
+def _extract_user_story_body(raw_text: str) -> str:
+    """Unwrap CreateShortFilm.tsx's `USER STORY / THEME / SCRIPT:` header wrapper if present."""
+    raw = str(raw_text or "").strip()
+    marker = "USER STORY / THEME / SCRIPT:"
+    if marker in raw:
+        return raw.split(marker, 1)[1].strip()
+    return raw
+
+
+def _is_blank_or_minimal_comedy_input(sel: dict | None = None, text: str = "") -> bool:
+    """Detect when a Comedy Skit has blank or minimal (1-line) user story/beats input
+    so the Auto-Trope, Auto-Character Bible & 3-Beat Twist Engine kicks in automatically."""
+    s = sel if isinstance(sel, dict) else {}
+    raw_full = str(text or s.get("custom_theme") or s.get("user_idea") or "").strip()
+    raw = _extract_user_story_body(raw_full)
+    beats_raw = str(s.get("scene_beats_text") or s.get("story_beats") or s.get("scene_beats_outline") or "").strip()
+    if _has_formatted_comedy_script(raw):
+        return False
+    if len(beats_raw) >= 40:
+        return False
+    if not raw:
+        return True
+    # Detect CreateShortFilm.tsx auto-generated placeholder when user leaves Story theme blank
+    if "create a 100% original, laugh-out-loud theatrical-movie-level" in raw_full.lower():
+        return True
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    return len(lines) <= 2 and len(raw) <= 140
+
+
+GENRE_DIRECTORIAL_OVERRIDES: dict[str, str] = {
+    "thriller": (
+        "\n\nMANDATORY GENRE DIRECTORIAL TRACK — THRILLER / MYSTERY (SHORT FILM / WEBSERIES):\n"
+        "- Open with an immediate unsettling mystery or ticking clock within the first 5 seconds.\n"
+        "- Plant 2–3 concrete visual clues / red herrings and escalate tension with crisp, subtext-heavy dialogue and atmospheric shadow/rim lighting.\n"
+        "- End on a sharp, logical, jaw-dropping reveal or cliffhanger (NEVER a soft sentimental resolution!).\n"
+    ),
+    "scifi": (
+        "\n\nMANDATORY GENRE DIRECTORIAL TRACK — SCI-FI / FUTURISTIC (SHORT FILM / WEBSERIES):\n"
+        "- Ground the entire story in one crisp, high-concept sci-fi premise with tactile futuristic worldbuilding (zero generic neon gibberish).\n"
+        "- Keep dialogue smart, human, and grounded in real emotional stakes, culminating in a memorable sci-fi twist or awe-inspiring reveal.\n"
+    ),
+    "devotional": (
+        "\n\nMANDATORY GENRE DIRECTORIAL TRACK — DEVOTIONAL / MYTHOLOGICAL (SHORT FILM / WEBSERIES):\n"
+        "- Maintain deep cultural reverence, authentic sacred iconography, luminous divine lighting, and heartfelt human devotion culminating in grace and spiritual triumph.\n"
+    ),
+    "action": (
+        "\n\nMANDATORY GENRE DIRECTORIAL TRACK — ACTION / FEATURE FILM (SHORT FILM / WEBSERIES):\n"
+        "- Establish high-stakes personal conflict immediately, escalate through kinetic 1x real-time physical set-pieces, punchy heroic dialogue, and a crowd-pleasing climax.\n"
+    ),
+}
+
+
+def _is_comedy_mode(sel: dict | None = None, production_format: str = "") -> bool:
+    """Strictly detect Comedy Skit / Comedy Web Series mode without cross-contaminating Concerts, Documentaries, or Drama Short Films."""
+    s = sel if isinstance(sel, dict) else {}
+    if bool(s.get("comedy_track")):
+        return True
+    vals = [
+        str(production_format or "").strip().lower(),
+        str(s.get("story_genre") or "").strip().lower(),
+        str(s.get("production_format") or "").strip().lower(),
+        str(s.get("type") or "").strip().lower(),
+        str(s.get("format_mode") or "").strip().lower(),
+    ]
+    return any(v in {"comedy", "comedy_skit", "movie_comedy_skit", "skit", "webseries_comedy"} for v in vals)
+
+
+def _has_formatted_comedy_script(text: str) -> bool:
+    """Detect whether the user's Story theme / idea / script already contains formatted character dialogue
+    (e.g., lines starting with `Character Name:`) or `[action cues]` so Step 0 can be bypassed cleanly."""
+    import re as _re_cs
+
+    raw = str(text or "").strip()
+    if len(raw) < 25:
+        return False
+    _header_skip = {
+        "title", "song title", "setting", "format", "theme", "tone", "duration", "language",
+        "culture", "style", "note", "notes", "prompt", "scene", "act", "ragam", "vibe",
+        "genre", "mood", "location", "characters", "cast", "premise", "idea", "summary",
+        "visual style", "camera", "music", "audio", "quick arrangement tip",
+    }
+    dialogue_lines = 0
+    for line in raw.splitlines():
+        ln = line.strip()
+        m = _re_cs.match(r"^([A-Za-z\u0900-\u0D7F][A-Za-z0-9\u0900-\u0D7F ._-]{0,28}):\s+\S", ln)
+        if m:
+            speaker = m.group(1).strip().lower()
+            if speaker not in _header_skip and not speaker.startswith(("step ", "scene ", "shot ", "act ")):
+                dialogue_lines += 1
+    action_cues = _re_cs.findall(r"\[[^\[\]\n]{2,80}\]", raw)
+    # Trigger passthrough on 2+ formatted Character: dialogue lines, OR 2+ [action cues], OR 1+ dialogue line + 1+ [action cue]
+    return dialogue_lines >= 2 or len(action_cues) >= 2 or (dialogue_lines >= 1 and len(action_cues) >= 1)
+
+
 class PromptEnhanceInput(Input):
     idea: str = Field(min_length=3, max_length=6000)
     deity_name: str = Field(default="", max_length=400)
@@ -758,6 +930,66 @@ class PromptEnhanceInput(Input):
     world: str = Field(default="mythological", max_length=60)
     culture: str = Field(default="", max_length=100)
     language: str = Field(default="en", max_length=20)
+
+
+@router.get("/creative-plans/webseries")
+def list_saved_webseries(db: DB, access: Tenant):
+    """Return all saved Web Series in this workspace with their latest episode, genre, language,
+    culture, and locked recurring character names so new episodes inherit full context in 1 click."""
+    access.require()
+    rows = list(
+        db.scalars(
+            select(CreativePlan)
+            .where(
+                CreativePlan.workspace_id == access.workspace_id,
+                CreativePlan.status.in_(["proposed", "approved", "ready", "started"]),
+            )
+            .order_by(CreativePlan.created_at.desc())
+            .limit(200)
+        )
+    )
+    by_series: dict[str, dict] = {}
+    for r in rows:
+        sel = r.selection if isinstance(r.selection, dict) else {}
+        cp = r.checkpoint if isinstance(r.checkpoint, dict) else {}
+        st = str(sel.get("series_title") or "").strip()
+        is_ws = str(sel.get("format_category") or "").strip().lower() == "webseries" or str(sel.get("production_format") or "").startswith("webseries_")
+        if not st or not is_ws:
+            continue
+        key_l = st.lower()
+        ep_n = int(sel.get("episode_number") or 1)
+        bp = cp.get("production_blueprint") if isinstance(cp.get("production_blueprint"), dict) else {}
+        chars = [str(c.get("name") or "").strip() for c in (bp.get("characters") or []) if isinstance(c, dict) and c.get("name")]
+        cast_map = cp.get("casting_by_character") if isinstance(cp.get("casting_by_character"), dict) else {}
+        for cn in cast_map.keys():
+            cn_s = str(cn).strip()
+            if cn_s and cn_s not in chars:
+                chars.append(cn_s)
+        sg = str(sel.get("story_genre") or ("comedy" if sel.get("comedy_track") else "romance")).strip().lower()
+        if key_l not in by_series:
+            by_series[key_l] = {
+                "series_title": st,
+                "latest_plan_id": str(r.id),
+                "episode_count": 1,
+                "max_episode_number": ep_n,
+                "next_episode_number": min(99, ep_n + 1),
+                "story_genre": sg,
+                "comedy_track": bool(sel.get("comedy_track") or sg == "comedy"),
+                "language": str(sel.get("language") or "te"),
+                "culture": str(sel.get("culture") or ""),
+                "characters": chars[:12],
+            }
+        else:
+            ent = by_series[key_l]
+            ent["episode_count"] += 1
+            if ep_n > ent["max_episode_number"]:
+                ent["max_episode_number"] = ep_n
+                ent["next_episode_number"] = min(99, ep_n + 1)
+                ent["latest_plan_id"] = str(r.id)
+            for cn in chars:
+                if cn not in ent["characters"] and len(ent["characters"]) < 12:
+                    ent["characters"].append(cn)
+    return {"items": list(by_series.values())}
 
 
 @router.post("/creative-plans/discover")
@@ -797,6 +1029,15 @@ def discover_creative_angles(data: PromptEnhanceInput, db: DB, access: Tenant):
         "language": data.language,
         "recent_workspace_stories": recent_titles,
     }
+    _is_com_ep = _is_comedy_mode(production_format=data.production_format)
+    _is_com_auto_ep = _is_com_ep and _is_blank_or_minimal_comedy_input(text=data.idea)
+    _disc_sys_ep = (
+        DISCOVERY_ARCHITECT_SYSTEM
+        + COMEDY_STEP0_OVERRIDE
+        + (COMEDY_AUTO_TROPE_STEP0_OVERRIDE if _is_com_auto_ep else "")
+        if _is_com_ep
+        else DISCOVERY_ARCHITECT_SYSTEM
+    )
     try:
         res = provider_generate(
             "openai",
@@ -804,7 +1045,7 @@ def discover_creative_angles(data: PromptEnhanceInput, db: DB, access: Tenant):
             "gpt-4o",
             json.dumps(ctx, ensure_ascii=False),
             result_model=DiscoveryReport,
-            system=DISCOVERY_ARCHITECT_SYSTEM,
+            system=_disc_sys_ep,
         )
         content = _strip_null_bytes(res.get("content") or {})
         if not isinstance(content, dict) or not content.get("angles"):
@@ -1210,10 +1451,14 @@ def propose(
     )
     db.add(row)
     db.flush()
-    temp_title = (
-        data.title.strip()
-        or f"Draft · {LANGUAGE_NAMES.get(data.language.split('-')[0].lower(), data.language)} {data.theme.replace('_', ' ').title()} ({str(row.id)[:6]})"
-    )[:160]
+    _draft_lang_lbl = LANGUAGE_NAMES.get(data.language.split("-")[0].lower(), data.language)
+    _draft_genre_lbl = (data.story_genre or data.theme or "Story").replace("_", " ").title()
+    if data.series_title.strip():
+        _ep_tag = f"Ep {data.episode_number}" if data.episode_number else "Episode"
+        _auto_draft_title = f"Draft · {data.series_title.strip()} ({_ep_tag})"
+    else:
+        _auto_draft_title = f"Draft · {_draft_lang_lbl} {_draft_genre_lbl} ({str(row.id)[:6]})"
+    temp_title = (data.title.strip() or _auto_draft_title)[:160]
     draft_song = Song(
         workspace_id=access.workspace_id,
         created_by_user_id=access.user_id,
@@ -1225,6 +1470,63 @@ def propose(
     db.add(draft_song)
     db.flush()
     row.song_id = draft_song.id
+    # If the user selected a saved Audio Studio track (skip Suno · $0), attach its approved MP3
+    # directly onto `draft_song` so Music / MP3 is immediately Completed with zero re-generation!
+    if data.source_audio_song_id or data.source_audio_version_id:
+        try:
+            from musicstudio.models import AudioAnalysis as _SrcAudioAnalysis, SongVersion as _SrcSongVersion
+
+            src_ver = None
+            if data.source_audio_version_id:
+                src_ver = db.scalar(
+                    select(_SrcSongVersion).where(
+                        _SrcSongVersion.id == data.source_audio_version_id,
+                        _SrcSongVersion.workspace_id == access.workspace_id,
+                    )
+                )
+            if src_ver is None and data.source_audio_song_id:
+                src_ver = db.scalar(
+                    select(_SrcSongVersion)
+                    .where(
+                        _SrcSongVersion.song_id == data.source_audio_song_id,
+                        _SrcSongVersion.workspace_id == access.workspace_id,
+                        _SrcSongVersion.asset_id.is_not(None),
+                    )
+                    .order_by((_SrcSongVersion.status == "approved").desc(), _SrcSongVersion.version.desc())
+                )
+            if src_ver and src_ver.asset_id:
+                cloned_ver = _SrcSongVersion(
+                    workspace_id=access.workspace_id,
+                    song_id=draft_song.id,
+                    created_by_user_id=access.user_id,
+                    asset_id=src_ver.asset_id,
+                    role="master",
+                    version=1,
+                    status="approved",
+                    notes=f"Reused from Audio Studio ({src_ver.song_id})",
+                )
+                db.add(cloned_ver)
+                db.flush()
+                src_an = db.scalar(
+                    select(_SrcAudioAnalysis)
+                    .where(
+                        _SrcAudioAnalysis.song_version_id == src_ver.id,
+                        _SrcAudioAnalysis.workspace_id == access.workspace_id,
+                    )
+                    .order_by(_SrcAudioAnalysis.revision.desc())
+                )
+                if src_an and isinstance(src_an.report, dict):
+                    db.add(
+                        _SrcAudioAnalysis(
+                            workspace_id=access.workspace_id,
+                            song_version_id=cloned_ver.id,
+                            revision=1,
+                            report=dict(src_an.report),
+                        )
+                    )
+                    db.flush()
+        except Exception:
+            pass
     try:
         storage().put(
             f"workspaces/{access.workspace_id}/songs/{draft_song.id}/user_inputs.json",
@@ -1755,9 +2057,26 @@ def brief_job(identifier):
                             _cp_upd["concert_venue_id"] = _chosen_venue["id"]
                             _cp_upd["concert_venue_name"] = _chosen_venue["name"]
                             _cp_upd["concert_venue_wardrobe"] = _chosen_venue.get("wardrobe_direction") or ""
+                            _setpiece_map = {
+                                "trishul_damru_rave": "MONUMENTAL STAGE SETPIECE: Towering glowing metallic Trishul & twin giant Damrus rising above the stage center, dark backlit cosmic Shiva silhouette in thick swirling ash and volumetric fog, cold steel-blue searchlights cutting through dark night haze contrasted with warm fire-amber rim-lights, visceral drumhead dust & spark explosions on every percussion strike!",
+                                "mythic_storm_ghat": "COLOSSAL MYTHIC VFX SPECTACLE (T-SERIES / BAAHUBALI SCALE): Towering 200-foot divine silhouette manifesting inside swirling dark slate-teal storm clouds & lightning, hundreds of torch-bearing devotees in saffron/orange standing along a sacred volcanic river ghat, blazing fire embers drifting through dramatic mist, and firelit temple sanctum performance framing for the singers!",
+                                "tomorrowland_temple": "MONUMENTAL STAGE SETPIECE: Colossal Tomorrowland-scale carved mythic stone & gold temple megastructure framing the stage, blazing fire bowls, volumetric laser grids, and dramatic mist!",
+                                "goa_jungle_rave": "MONUMENTAL STAGE SETPIECE: Sacred glowing geometric mandala archway under towering banyan silhouettes, bonfire embers, UV neon psychedelic haze, and tribal festival energy!",
+                                "cyberpunk_megastructure": "MONUMENTAL STAGE SETPIECE: Monolithic matte-black industrial steel megastructure with blinding white strobe arrays, laser tunnels, and dense atmospheric smoke!",
+                            }
+                            _sp_key = str(sel_dict.get("concert_stage_setpiece") or "auto").strip().lower()
+                            _cs_key = str(sel_dict.get("concert_style") or "live_band").strip().lower()
+                            _sp_desc = _setpiece_map.get(_sp_key, "")
+                            if not _sp_desc and _cs_key == "psytrance_rave":
+                                _sp_desc = "DARK FESTIVAL RAVE AESTHETIC: Monumental sacred/mythic stage sculpture (NO generic pop LED screen), thick volumetric fog & swirling ash, cold steel-blue searchlights + warm fire-amber rim-light, visceral dust/ash exploding off drumheads on impact!"
+                            elif not _sp_desc and _cs_key == "dj_festival":
+                                _sp_desc = "MAINSTAGE EDM FESTIVAL AESTHETIC: Elevated Tomorrowland-style DJ megastructure, towering pyrotechnic flame jets, laser tunnels, and massive silhouetted rave crowd!"
+                            elif not _sp_desc and _cs_key == "devotional_epic":
+                                _sp_desc = "DEVOTIONAL EPIC (SINGERS + COLOSSAL MYTHIC VFX): Intercut 40% firelit male+female duet singers in ancient stone temple/ghat lighting with 60% colossal 200-foot divine mythological spectacle inside slate-teal storm clouds, blazing fire torches, lightning strikes, and floating embers!"
                             _cp_upd["concert_venue_setting"] = (
                                 f"{_chosen_venue['name']} ({_chosen_venue['time_of_day']}): "
                                 f"{_chosen_venue['visual_setting']} Lighting & Atmosphere: {_chosen_venue['lighting_and_atmosphere']}"
+                                + (f" {_sp_desc}" if _sp_desc else "")
                             )
                         row.checkpoint = _cp_upd
                         db.commit()
@@ -1894,42 +2213,182 @@ def brief_job(identifier):
                     p_obj["primary_source_dossier"] = story_ctx["primary_source_dossier"]
                 if recent_stories:
                     story_ctx["recent_workspace_stories"] = recent_stories
-                # Series / Sequel Mode: inject previous episode's world, cast visual bible, and story summary
+                # Series / Sequel Mode: auto-link by series_parent_plan_id OR matching series_title (e.g. "Nanna vs. Nenu"),
+                # and merge locked character names + casting_by_character portraits across ALL prior episodes of this series!
                 parent_pid_raw = sel_dict.get("series_parent_plan_id")
-                if parent_pid_raw:
-                    try:
+                _cur_series_title = str(sel_dict.get("series_title") or "").strip()
+                parent_plan = None
+                _all_series_priors: list[CreativePlan] = []
+                try:
+                    if parent_pid_raw:
                         parent_plan = db.scalar(
                             select(CreativePlan).where(
                                 CreativePlan.id == uuid.UUID(str(parent_pid_raw)),
                                 CreativePlan.workspace_id == row.workspace_id,
                             )
                         )
-                        if parent_plan:
-                            p_eff = parent_plan.effective if isinstance(parent_plan.effective, dict) else {}
-                            p_sel = parent_plan.selection if isinstance(parent_plan.selection, dict) else {}
-                            p_cp_parent = parent_plan.checkpoint if isinstance(parent_plan.checkpoint, dict) else {}
-                            p_bp_parent = p_cp_parent.get("production_blueprint") if isinstance(p_cp_parent.get("production_blueprint"), dict) else {}
-                            story_ctx["series_previous_episode"] = {
-                                "previous_title": str(p_eff.get("suggested_title") or p_sel.get("title") or "").strip(),
-                                "chosen_story_theme": str(p_eff.get("chosen_story_theme") or p_sel.get("custom_theme") or "").strip(),
-                                "protagonist_visual_bible": str(p_eff.get("protagonist_visual_bible") or "").strip(),
-                                "story_summary": str(p_eff.get("story_summary") or "").strip(),
-                                "previous_world_and_era_canon": str(p_bp_parent.get("world_and_era_canon") or "").strip(),
-                                "previous_lighting_and_color_palette": str(p_bp_parent.get("lighting_and_color_palette") or "").strip(),
-                                "previous_characters": p_bp_parent.get("characters") or [],
-                                "previous_iconic_asset_profiles": p_bp_parent.get("iconic_asset_profiles") or p_cp_parent.get("iconic_asset_profiles") or [],
-                            }
-                            # Auto-inherit locked character & vehicle reference castings from Episode 1!
-                            if isinstance(p_cp_parent.get("casting_by_character"), dict) and p_cp_parent["casting_by_character"]:
-                                p_obj["casting_by_character"] = dict(p_cp_parent["casting_by_character"])
-                            if isinstance(p_cp_parent.get("iconic_asset_profiles"), list) and p_cp_parent["iconic_asset_profiles"]:
-                                p_obj["iconic_asset_profiles"] = list(p_cp_parent["iconic_asset_profiles"])
+                        if parent_plan and not _cur_series_title:
+                            _p_sel_st = parent_plan.selection if isinstance(parent_plan.selection, dict) else {}
+                            _cur_series_title = str(_p_sel_st.get("series_title") or "").strip()
+                    if _cur_series_title:
+                        _recent_ws_plans = list(
+                            db.scalars(
+                                select(CreativePlan)
+                                .where(
+                                    CreativePlan.workspace_id == row.workspace_id,
+                                    CreativePlan.id != row.id,
+                                    CreativePlan.status.in_(["ready", "started"]),
+                                )
+                                .order_by(CreativePlan.created_at.desc())
+                                .limit(80)
+                            )
+                        )
+                        _st_low = _cur_series_title.lower()
+                        for _cand_p in _recent_ws_plans:
+                            _cand_sel = _cand_p.selection if isinstance(_cand_p.selection, dict) else {}
+                            if str(_cand_sel.get("series_title") or "").strip().lower() == _st_low:
+                                _all_series_priors.append(_cand_p)
+                        if not parent_plan and _all_series_priors:
+                            parent_plan = _all_series_priors[0]
+                    if parent_plan and parent_plan not in _all_series_priors:
+                        _all_series_priors.insert(0, parent_plan)
+                except Exception:
+                    parent_plan = None
+                if parent_plan:
+                    try:
+                        p_eff = parent_plan.effective if isinstance(parent_plan.effective, dict) else {}
+                        p_sel = parent_plan.selection if isinstance(parent_plan.selection, dict) else {}
+                        p_cp_parent = parent_plan.checkpoint if isinstance(parent_plan.checkpoint, dict) else {}
+                        p_bp_parent = p_cp_parent.get("production_blueprint") if isinstance(p_cp_parent.get("production_blueprint"), dict) else {}
+                        # Merge cumulative cast & locked portraits across ALL prior episodes (oldest -> newest so latest wins)
+                        _merged_cast_map: dict[str, str] = {}
+                        _merged_prev_chars: dict[str, dict] = {}
+                        for _sp in reversed(_all_series_priors):
+                            _sp_cp = _sp.checkpoint if isinstance(_sp.checkpoint, dict) else {}
+                            _sp_bp = _sp_cp.get("production_blueprint") if isinstance(_sp_cp.get("production_blueprint"), dict) else {}
+                            if isinstance(_sp_cp.get("casting_by_character"), dict):
+                                _merged_cast_map.update(_sp_cp["casting_by_character"])
+                            for _sc in (_sp_bp.get("characters") or []):
+                                if isinstance(_sc, dict) and _sc.get("name"):
+                                    _merged_prev_chars[str(_sc["name"]).strip().lower()] = _sc
+                        story_ctx["series_previous_episode"] = {
+                            "previous_title": str(p_eff.get("suggested_title") or p_sel.get("title") or "").strip(),
+                            "chosen_story_theme": str(p_eff.get("chosen_story_theme") or p_sel.get("custom_theme") or "").strip(),
+                            "protagonist_visual_bible": str(p_eff.get("protagonist_visual_bible") or "").strip(),
+                            "story_summary": str(p_eff.get("story_summary") or "").strip(),
+                            "previous_world_and_era_canon": str(p_bp_parent.get("world_and_era_canon") or "").strip(),
+                            "previous_lighting_and_color_palette": str(p_bp_parent.get("lighting_and_color_palette") or "").strip(),
+                            "previous_characters": list(_merged_prev_chars.values()) or (p_bp_parent.get("characters") or []),
+                            "previous_iconic_asset_profiles": p_bp_parent.get("iconic_asset_profiles") or p_cp_parent.get("iconic_asset_profiles") or [],
+                        }
+                        # Auto-inherit cumulative locked character & vehicle reference castings from all earlier episodes!
+                        if _merged_cast_map:
+                            p_obj["casting_by_character"] = _merged_cast_map
+                        if isinstance(p_cp_parent.get("iconic_asset_profiles"), list) and p_cp_parent["iconic_asset_profiles"]:
+                            p_obj["iconic_asset_profiles"] = list(p_cp_parent["iconic_asset_profiles"])
                     except Exception:
                         pass
+
+                # Reference Library Character-Name & Portrait Lock:
+                # Bind explicitly selected studio_image_ids AND auto-match any Reference Library character names mentioned
+                # in the user's script/theme/series so Step 0/1/2 NEVER reinvent character names and Images auto-use their portraits!
+                try:
+                    from musicstudio.reference_library import load_reference_index
+
+                    _ref_idx_items = load_reference_index(row.workspace_id)
+                    _picked_ref_ids = {str(x) for x in (sel_dict.get("studio_image_ids") or []) if x}
+                    _hay_ref_match = (
+                        str(sel_dict.get("custom_theme") or "")
+                        + "\n"
+                        + str(sel_dict.get("title") or "")
+                        + "\n"
+                        + _cur_series_title
+                    ).lower()
+                    _locked_ref_chars: list[dict] = []
+                    _casting_map_init = dict(p_obj.get("casting_by_character") or {})
+                    # First collect any characters already inherited from earlier episode of this series
+                    for _prev_ch in ((story_ctx.get("series_previous_episode") or {}).get("previous_characters") or []):
+                        if isinstance(_prev_ch, dict) and _prev_ch.get("name"):
+                            _locked_ref_chars.append(
+                                {
+                                    "name": str(_prev_ch["name"]).strip(),
+                                    "role": str(_prev_ch.get("role") or "").strip(),
+                                    "description": str(_prev_ch.get("physique_and_features") or _prev_ch.get("wardrobe_and_ornaments") or "").strip()[:180],
+                                    "source": "previous_episode",
+                                }
+                            )
+                    _locked_names_low = {c["name"].lower() for c in _locked_ref_chars}
+                    for _ri_item in _ref_idx_items:
+                        if not isinstance(_ri_item, dict):
+                            continue
+                        _r_id = str(_ri_item.get("id") or "").strip()
+                        _r_aid = str(_ri_item.get("asset_id") or "").strip()
+                        _r_title = str(_ri_item.get("title") or _ri_item.get("name") or "").strip()
+                        if not _r_title:
+                            continue
+                        _is_picked = bool(_r_id and _r_id in _picked_ref_ids) or bool(_r_aid and _r_aid in _picked_ref_ids)
+                        _is_named = (
+                            len(_r_title) >= 3
+                            and _r_title.lower() in _hay_ref_match
+                            and str(_ri_item.get("category") or "character").lower() in {"character", "artist", "person", "cast", ""}
+                        )
+                        if _is_picked or _is_named:
+                            if _r_aid and _r_title not in _casting_map_init:
+                                _casting_map_init[_r_title] = _r_aid
+                            if _r_title.lower() not in _locked_names_low:
+                                _locked_ref_chars.append(
+                                    {
+                                        "name": _r_title,
+                                        "role": str(_ri_item.get("category") or "character"),
+                                        "description": str(_ri_item.get("description") or _ri_item.get("prompt") or "").strip()[:180],
+                                        "source": "reference_library",
+                                    }
+                                )
+                                _locked_names_low.add(_r_title.lower())
+                    if _casting_map_init:
+                        p_obj["casting_by_character"] = _casting_map_init
+                    if _locked_ref_chars:
+                        story_ctx["locked_reference_characters"] = _locked_ref_chars
+                        story_ctx["locked_character_name_rule"] = (
+                            "MANDATORY LOCKED CHARACTER NAMES (NEVER REINVENT OR RENAME): "
+                            "You MUST reuse these EXACT saved character names verbatim: "
+                            + ", ".join(c["name"] for c in _locked_ref_chars)
+                            + ". Do NOT rename them or invent replacement lead names! "
+                            "You MAY freely add new supporting/guest characters if this episode's story needs them."
+                        )
+                except Exception:
+                    pass
+
+                # Comedy Skit / Comedy Web Series detection + Direct Script Passthrough + Auto-Trope Engine (strictly isolated to comedy mode!)
+                _is_comedy_run = _is_comedy_mode(sel_dict)
+                _raw_user_script_full = str(sel_dict.get("custom_theme") or sel_dict.get("user_idea") or "").strip()
+                _raw_user_script = _extract_user_story_body(_raw_user_script_full)
+                _is_direct_script_passthrough = _is_comedy_run and _has_formatted_comedy_script(_raw_user_script)
+                _is_comedy_auto_trope = _is_comedy_run and (not _is_direct_script_passthrough) and _is_blank_or_minimal_comedy_input(sel_dict, _raw_user_script_full)
+                if _is_direct_script_passthrough:
+                    story_ctx["direct_script_passthrough"] = True
+                    story_ctx["user_direct_script"] = _raw_user_script
+                    p_obj["direct_script_passthrough"] = True
+                elif _is_comedy_auto_trope:
+                    story_ctx["comedy_auto_trope_mode"] = True
+                    story_ctx["comedy_twist_structure"] = "Setup -> Absurd Justification -> Slapstick/Twist Ending"
+                    p_obj["comedy_auto_trope_mode"] = True
+
                 # Step 0: Automatic Creative Discovery & Originality Value-Add (reuses cached step on Resume!)
                 _user_disc = sel_dict.get("discovery_brief") if isinstance(sel_dict.get("discovery_brief"), dict) else None
                 _cached_disc = _prior_step_map.get("pass_discovery")
-                if _user_disc and _user_disc.get("title"):
+                if _is_direct_script_passthrough:
+                    step_discovery.update(
+                        {
+                            "status": "skipped",
+                            "started_at": _now_iso(),
+                            "finished_at": _now_iso(),
+                            "duration_seconds": 0.0,
+                            "summary": "Direct Script Passthrough detected — bypassed Step 0 story-rewriting to preserve user's exact dialogue, jokes & [action cues] word-for-word.",
+                        }
+                    )
+                    _persist_steps()
+                elif _user_disc and _user_disc.get("title"):
                     story_ctx["discovery_brief"] = _user_disc
                     p_obj["discovery_brief"] = _user_disc
                     step_discovery.update(
@@ -1961,13 +2420,20 @@ def brief_job(identifier):
                     _persist_steps()
                     try:
                         disc_model = "gpt-4o" if route.platform == "openai" else route.model
+                        _disc_sys_run = (
+                            DISCOVERY_ARCHITECT_SYSTEM
+                            + COMEDY_STEP0_OVERRIDE
+                            + (COMEDY_AUTO_TROPE_STEP0_OVERRIDE if _is_comedy_auto_trope else "")
+                            if _is_comedy_run
+                            else DISCOVERY_ARCHITECT_SYSTEM
+                        )
                         disc_res = provider_generate(
                             route.platform,
                             key,
                             disc_model,
                             json.dumps(story_ctx, ensure_ascii=False),
                             result_model=DiscoveryReport,
-                            system=DISCOVERY_ARCHITECT_SYSTEM,
+                            system=_disc_sys_run,
                         )
                         disc_content = _strip_null_bytes(disc_res.get("content") or {})
                         if isinstance(disc_content, dict) and isinstance(disc_content.get("angles"), list) and disc_content["angles"]:
@@ -2021,13 +2487,20 @@ def brief_job(identifier):
                     _persist_steps()
                     try:
                         p0_model = "gpt-4o" if route.platform == "openai" else route.model
+                        _p0_sys_run = (
+                            PRODUCTION_ARCHITECT_SYSTEM
+                            + COMEDY_STEP1_OVERRIDE
+                            + (COMEDY_AUTO_BIBLE_STEP1_OVERRIDE if _is_comedy_auto_trope else "")
+                            if _is_comedy_run
+                            else PRODUCTION_ARCHITECT_SYSTEM
+                        )
                         p0_res = provider_generate(
                             route.platform,
                             key,
                             p0_model,
                             json.dumps(story_ctx, ensure_ascii=False),
                             result_model=ProductionBlueprint,
-                            system=PRODUCTION_ARCHITECT_SYSTEM,
+                            system=_p0_sys_run,
                         )
                         pass0_in_tokens = int((p0_res.get("usage") or {}).get("input_tokens") or 0)
                         pass0_out_tokens = int((p0_res.get("usage") or {}).get("output_tokens") or 0)
@@ -2144,13 +2617,40 @@ def brief_job(identifier):
                     pipeline_steps[1]["started_at"] = _now_iso()
                     _persist_steps()
                     try:
+                        # Concerts use Fixed 8-10 Master Cameras + Beat-Synced EDL in Music/MP3,
+                        # so cap Screenwriter story_ctx beats to <= 10 (prevents 4m LLM timeouts on 3-5m concerts!)
+                        if str(sel_dict.get("production_format") or "").strip().lower() == "concert":
+                            story_ctx["required_shot_count"] = min(int(story_ctx.get("required_shot_count") or 8), 14)
+                        _sg_key = str(sel_dict.get("story_genre") or "").strip().lower()
+                        _genre_ov = GENRE_DIRECTORIAL_OVERRIDES.get(_sg_key, "") if not _is_comedy_run else ""
+                        from musicstudio.media_providers import is_local_vastai_configured as _has_vast_llm
+
+                        _vast_ltx_story_ov = (
+                            "\n\nLOCAL VAST.AI (LTX-2.5) PRODUCTION, BODY LANGUAGE, EXPRESSION & IDENTITY LOCK RULES:\n"
+                            "- TARGET VIDEO ENGINE: All MP4s are generated locally via `local-vastai` (model `ltx-2.5`, 1080p native video + audio, 1-12s per clip, $0/clip).\n"
+                            "- FULL CINEMATIC MULTI-SHOT FREEDOM: Because clips are rendered locally at $0/clip, DO NOT ration shots or cram an entire scene into one long static take! Edit like a real movie/sitcom: break a single scene into MULTIPLE dynamic shots — freely insert **1-2s silent close-up reaction cutaways** (pure facial expression matching context), **1-2s tactile prop inserts**, **3-4s rapid comebacks**, **5-8s dialogue/groove beats**, and **9-15s sweeping unbroken dance/action/monologue hero takes** when warranted!\n"
+                            "- BODY LANGUAGE, POSTURE, GESTURES & FACIAL EXPRESSIONS MUST STRICTLY MATCH THE SCENE, CONTEXT & CONTENT: e.g., powerful grounded stance, commanding mudras, and fierce/intense/serene focus for mythology, Tandav, or epic themes (NEVER casual smiling, laughing, or relaxed slouching); warm/playful posture and expressive teasing for rom-com/comedy skits; tense/controlled posture for drama/thriller.\n"
+                            "- FACE-VISIBLE CAMERA GEOMETRY & ONE CONTINUOUS POSE PER CLIP (ANTI-MORPHING): Keep characters' faces visible to the camera (front or 3/4 view, smooth camera arcs <= 45 degrees) — NEVER write full 360-degree back-turning spins, full camera orbits behind the subject, or rapid standing-to-sitting pose switches inside one clip (hiding the face causes face, skin-tone, and prop morphing). Use ONE continuous pose/action per clip and lock exact skin tone, sacred/facial markings, and held props across every scene.\n"
+                            "- NATURAL EVERYDAY SPOKEN SLANG (DIALOGUES & LYRICS): Write ALL regional dialogues and lyrics in raw, authentic, everyday spoken slang matching the target language & culture — NEVER formal, stiff, or textbook phrasing! (For Telugu: authentic Hyderabad/Andhra conversational banter like 'Ayyo', 'Overaction aapu', 'Nijanga na?', 'Abba cha!', 'Sare le'; for Hindi/Tamil/etc.: equivalent witty local street-smart slang). Keep dialogue snappy (1-2 short punchy lines per speaking shot so speech finishes cleanly with a natural ~1s reaction beat).\n"
+                            "- VIBRANT, BRIGHT, CONTEXT-MATCHED VISUAL DESIGN: Make scenes visually rich, vivid, and cinematic — NEVER flat, beige, washed-out, or sterile. Match lighting & set design to the exact mood (luminous cosmic/dramatic lighting for epic/mythological; warm, bright, lived-in homely decor & vibrant stylish outfits for domestic scenes) and carry exact outfits/decor/lighting across continuous scenes."
+                            if _has_vast_llm()
+                            else ""
+                        )
+                        _p1_sys_run = (
+                            STORY_WRITER_SYSTEM
+                            + COMEDY_STEP2_OVERRIDE
+                            + (COMEDY_AUTO_TWIST_STEP2_OVERRIDE if _is_comedy_auto_trope else "")
+                            + _vast_ltx_story_ov
+                            if _is_comedy_run
+                            else STORY_WRITER_SYSTEM + _genre_ov + _vast_ltx_story_ov
+                        )
                         p1_res = provider_generate(
                             route.platform,
                             key,
                             route.model,
                             json.dumps(story_ctx, ensure_ascii=False),
                             result_model=StoryTreatment,
-                            system=STORY_WRITER_SYSTEM,
+                            system=_p1_sys_run,
                         )
                         pass1_in_tokens = int((p1_res.get("usage") or {}).get("input_tokens") or 0)
                         pass1_out_tokens = int((p1_res.get("usage") or {}).get("output_tokens") or 0)
@@ -2167,6 +2667,8 @@ def brief_job(identifier):
                             _use_llm_dur = str(sel_dict.get("duration_mode") or "") == "auto"
                             _explicit_doc_shots = int(sel_dict.get("image_count") or 0)
                             if _use_llm_dur and 30 <= _rec_dur <= 1500:
+                                if str(sel_dict.get("delivery_format") or "long").strip().lower() == "short":
+                                    _rec_dur = min(58, max(25, _rec_dur))
                                 p_obj["target_duration_seconds"] = _rec_dur
                                 if (
                                     _pf_cur.startswith(("doc_", "movie_", "webseries_"))
@@ -2174,8 +2676,9 @@ def brief_job(identifier):
                                 ) and _explicit_doc_shots >= 6:
                                     p_obj["required_shot_count"] = _explicit_doc_shots
                                 elif _pf_cur.startswith(("movie_", "webseries_")) or str(sel_dict.get("format_category") or "") in {"movies", "webseries"}:
-                                    # Smart Omni 1.2 Flash (3-15s natural shots) shot budget derived from LLM's chosen screenplay duration
-                                    p_obj["required_shot_count"] = min(48, max(8, round(_rec_dur / 10)))
+                                    # Local Vast.ai ($0/clip): allow richer multi-shot editing (~5.5s avg including 1-2s reaction/prop cutaways!)
+                                    _avg_sec_per_shot = 5.5 if _has_vast_llm() else 10.0
+                                    p_obj["required_shot_count"] = min(60, max(8, round(_rec_dur / _avg_sec_per_shot)))
                                 else:
                                     p_obj["required_shot_count"] = min(24, max(8, round(_rec_dur / 12)))
                             if _pf_cur == "concert":
@@ -2275,10 +2778,74 @@ def brief_job(identifier):
                     pipeline_steps[2]["summary"] = f"Directing {_total_sc} scenes in parallel (0/{_total_sc})..."
                     _persist_steps()
 
+                    # Comedy Verbatim Dialogue Lock: extract exact spoken lines from Step 3a/Step 2
+                    # [Chapter N] blocks so Step 3b & Continuity Supervisor NEVER rewrite raw spoken
+                    # regional slang/Tanglish/Hinglish into formal textbook language.
+                    _comedy_chapter_lines: list[str] = []
+                    if _is_comedy_run:
+                        import re as _re_comedy_ch
+
+                        _raw_lyrics_c = str(meta_content.get("song_lyrics") or "").strip()
+                        if _raw_lyrics_c:
+                            _ch_blocks = _re_comedy_ch.split(r"(?im)^\s*\[(?:Chapter|Scene|Beat)\s*\d+[^\]]*\]\s*$", _raw_lyrics_c)
+                            for _blk in _ch_blocks:
+                                _blk_lines = [ln.strip() for ln in _blk.splitlines() if ln.strip() and not ln.strip().startswith("[")]
+                                if not _blk_lines:
+                                    continue
+                                _cleaned_parts: list[str] = []
+                                for _ln in _blk_lines:
+                                    # Strip leading speaker prefix (e.g. "నాన్న: ", "Dad: ", "Son (24): ")
+                                    _m_spk = _re_comedy_ch.match(r"^[^:：]{1,32}[:：]\s*(.+)$", _ln)
+                                    _cleaned_parts.append(_m_spk.group(1).strip() if _m_spk else _ln)
+                                _joined_ln = " ".join(_cleaned_parts).strip()
+                                if _joined_ln:
+                                    _comedy_chapter_lines.append(_joined_ln)
+
+                    from musicstudio.media_providers import is_local_vastai_configured as _has_vast_s3
+
+                    _vast_ltx_scene_ov = (
+                        "\n\nLOCAL VAST.AI (LTX-2.5) SHOT, EXPRESSION, BODY-LANGUAGE & ROMANIZED SPEECH DIRECTIVE (STRICT):\n"
+                        "- ALL MP4 video clips are generated locally via `local-vastai` (model `ltx-2.5`, 1080p native video + audio, 1-12s per clip, $0/clip).\n"
+                        "- USE FULL CINEMATIC DURATION RANGE `1..12s` (`clip_duration_seconds` integer 1 to 12): use **1-2s** for crisp silent character expression close-ups or tactile prop inserts, **3-4s** for snappy comebacks/cutaways, **5-8s** for standard dialogue/groove beats (highest likeness sharpness), and **9-12s** ONLY for unbroken hero dance sequences, sweeping concert moves, or continuous dramatic monologues! On pure silent expression/prop micro-shots (1-2s), leave `dialogue_line` empty (`\"\"`) and focus 100% on expressive eyes, micro-expressions, and crisp camera framing.\n"
+                        "- CONTEXT-MATCHED BODY LANGUAGE, POSTURE & EXPRESSIONS (BOTH `image_prompt` AND `video_prompt`): Explicitly specify exact posture, hand gestures, and facial expressions strictly matching the scene context (powerful commanding stance & fierce/intense/serene focus for mythology/Tandav/epic — NEVER casual smiling or relaxed posing; expressive teasing/exasperation/smugness for comedy; tense/controlled for drama). Keep `image_prompt` as a SINGLE continuous 16:9 widescreen cinematic frame (NEVER a collage or split screen) with vivid, rich film colors.\n"
+                        "- FACE-VISIBLE GEOMETRY & ONE CONTINUOUS POSE PER CLIP: Keep faces visible (front or 3/4 view, smooth camera arcs <= 45 degrees — NEVER 360-degree back-turning spins, full orbits behind the subject, or standing-to-sitting switches mid-clip). Anchor characters by screen position ('On the left, ... On the right, ...'), lock exact skin tone, sacred/facial markings, and held props across every shot, and avoid sudden fast lunges/grappling blur.\n"
+                        "- ROMANIZED SPOKEN SLANG IN `video_prompt` FOR LTX-2.5 PRONUNCIATION: Whenever a shot includes non-English regional dialogue (Telugu, Hindi, Tamil, etc.), include the exact spoken line inside `video_prompt` in CLEAR ROMANIZED PHONETICS with an explicit language & tone cue (e.g. `speaks in playful Telugu: 'Overaction aapu, nijanga na?'`) so LTX-2.5 pronounces the local slang cleanly and naturally!"
+                        if _has_vast_s3()
+                        else ""
+                    )
+
+                    _comedy_scene_sys = (
+                        PER_SCENE_DIRECTOR_SYSTEM
+                        + "\n\nCOMEDY VERBATIM DIALOGUE, CONTEXT-DRIVEN ACTING & CONTINUOUS BLOCKING LOCK (STRICT):\n"
+                        "1. VERBATIM DIALOGUE: If `verbatim_dialogue_line` is provided in the input JSON, you MUST copy it WORD-FOR-WORD "
+                        "into `dialogue_line` with ZERO rewriting, ZERO translation into formal/textbook vocabulary, and ZERO softening of "
+                        "regional slang or Tanglish/Hinglish punchlines. Set `lip_sync` to `true` on EVERY shot where `dialogue_line` is non-empty.\n"
+                        "2. CONTEXT-DRIVEN EXPRESSIONS & BODY LANGUAGE (NO GENERIC CASUAL LAUGHING): Match EVERY character's facial expression, "
+                        "energy, and body language strictly to the exact plot, tone, and comedic beat in `current_beat` (e.g., exasperation, "
+                        "deadpan sarcasm, smug overconfidence, mock-seriousness, shock, dramatic panic, wicked smirk, or genuine laughter ONLY "
+                        "when the script/plot actually calls for it). NEVER default to unmotivated casual buddy-smiling or friendly chatting "
+                        "when the scene is an argument, roast, scolding, or absurd confrontation.\n"
+                        "3. CONTINUOUS BODY LANGUAGE & SPATIAL BLOCKING LOCK: Preserve EVERY character's exact scripted physical posture, "
+                        "positions, props, and 180-degree camera axis continuously from `prev_beat` -> `current_beat` -> `next_beat`! "
+                        "For example, if the script puts a character LYING FLAT / sprawled on the sofa scrolling a phone while another STANDS "
+                        "over them holding a newspaper and tea, keep that exact posture & spatial power dynamic across shots unless the script "
+                        "explicitly moves them — NEVER randomly seat characters side-by-side in a casual chat.\n"
+                        "4. TIGHT PUNCHLINE TIMING (4s-9s MAX): Match `clip_duration_seconds` tightly to the spoken line (4s-5s for short "
+                        "reactions/replies, 6s-9s for longer punchlines, max 10s) so the actor NEVER finishes early and fills dead air with "
+                        "unmotivated smiling or wandering."
+                        + _vast_ltx_scene_ov
+                    )
+                    _default_scene_sys = PER_SCENE_DIRECTOR_SYSTEM + _vast_ltx_scene_ov
+
                     def _direct_one_scene(idx_s: int) -> tuple[int, dict, int, int]:
                         beat_cur = _p1_beats[idx_s]
                         beat_prev = _p1_beats[idx_s - 1] if idx_s > 0 else None
                         beat_next = _p1_beats[idx_s + 1] if idx_s + 1 < _total_sc else None
+                        _verbatim_line_s = (
+                            _comedy_chapter_lines[idx_s]
+                            if (_is_comedy_run and idx_s < len(_comedy_chapter_lines))
+                            else ""
+                        )
                         scene_payload = {
                             "scene_index": idx_s + 1,
                             "total_scenes": _total_sc,
@@ -2288,6 +2855,11 @@ def brief_job(identifier):
                             **(
                                 {"mandatory_native_script_rule": _native_script_directive}
                                 if _native_script_directive
+                                else {}
+                            ),
+                            **(
+                                {"verbatim_dialogue_line": _verbatim_line_s}
+                                if _verbatim_line_s
                                 else {}
                             ),
                             "culture": _sel_scene.get("culture") or _sel_scene.get("country") or "",
@@ -2313,10 +2885,19 @@ def brief_job(identifier):
                                     route.model,
                                     json.dumps(scene_payload, ensure_ascii=False),
                                     result_model=ShotModelPlan,
-                                    system=PER_SCENE_DIRECTOR_SYSTEM,
+                                    system=_comedy_scene_sys if _is_comedy_run else _default_scene_sys,
                                 )
                                 sc_c = dict(sr.get("content") or {})
                                 sc_c.pop("shot", None)
+                                if _has_vast_s3():
+                                    # Enforce LTX-2.5 1..12s range (1-2s micro-reactions up to 12s unbroken hero takes; >12s OOMs GPU)
+                                    _cd_v = int(sc_c.get("clip_duration_seconds") or 6)
+                                    sc_c["clip_duration_seconds"] = max(1, min(12, _cd_v))
+                                if _is_comedy_run:
+                                    if _verbatim_line_s:
+                                        sc_c["dialogue_line"] = _verbatim_line_s[:260]
+                                    if str(sc_c.get("dialogue_line") or "").strip():
+                                        sc_c["lip_sync"] = True
                                 usg = sr.get("usage") or {}
                                 return idx_s, sc_c, int(usg.get("input_tokens") or 0), int(usg.get("output_tokens") or 0)
                             except Exception as _se:
@@ -2411,8 +2992,11 @@ def brief_job(identifier):
                             vp_fx = str(fx.get("video_prompt") or "").strip()
                             if len(vp_fx) >= 10:
                                 tgt["video_prompt"] = vp_fx[:1000]
-                            tgt["dialogue_speaker"] = str(fx.get("dialogue_speaker") or "").strip()[:80]
-                            tgt["dialogue_line"] = str(fx.get("dialogue_line") or "").strip()[:260]
+                            tgt["dialogue_speaker"] = str(fx.get("dialogue_speaker") or "").strip()[:80] or str(tgt.get("dialogue_speaker") or "")
+                            if not (_is_comedy_run and str(tgt.get("dialogue_line") or "").strip()):
+                                tgt["dialogue_line"] = str(fx.get("dialogue_line") or "").strip()[:260]
+                            if _is_comedy_run and str(tgt.get("dialogue_line") or "").strip():
+                                tgt["lip_sync"] = True
                         # Refresh standalone per-scene JSON files with Continuity Supervisor polish
                         try:
                             from musicstudio.storage import storage as _scene_store_cs
@@ -2523,7 +3107,9 @@ def brief_job(identifier):
                         _pf_cur in {"spiritual_storytelling", "spiritual_miracles"}
                         or _pf_cur.startswith(("story_", "movie_", "webseries_", "doc_"))
                     )
-                    if str(eff_sel.get("duration_mode") or "") == "auto" and 45 <= _rec_dur <= 600:
+                    if str(eff_sel.get("duration_mode") or "") == "auto" and 30 <= _rec_dur <= 600:
+                        if str(eff_sel.get("delivery_format") or "long").strip().lower() == "short":
+                            _rec_dur = min(58, max(25, _rec_dur))
                         eff_sel["target_duration_seconds"] = _rec_dur
                         resolved_cp["resolved_duration_seconds"] = _rec_dur
                 row.generated = _strip_null_bytes(row.generated)

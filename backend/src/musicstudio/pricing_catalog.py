@@ -146,6 +146,13 @@ add(
 )
 add(
     "fal",
+    ["fal-ai/kling-video/lipsync/audio-to-video"],
+    "https://fal.ai/models/fal-ai/kling-video/lipsync/audio-to-video",
+    note="Kling LipSync audio-to-video is $0.014 per 5-second increment (~$0.0028/sec).",
+    usd_per_second=0.003,
+)
+add(
+    "fal",
     ["fal-ai/sync-lipsync/v2"],
     "https://fal.ai/models/fal-ai/sync-lipsync/v2",
     note="Standard lipsync-2 is $3/minute, converted to seconds; not the Pro variant.",

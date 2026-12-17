@@ -123,6 +123,69 @@ def detect_musical_beat_onsets(
         return []
 
 
+def ensure_concert_crowd_cheer_stem(
+    fal_key: str,
+    media_hosts: set[str],
+    out_wav: Path,
+) -> Path | None:
+    """Generate and permanently cache a 12s authentic live stadium crowd cheer & clapping WAV
+    via fal-ai/mmaudio-v2/text-to-audio (~$0.01 once ever, then $0 / 0s for every concert).
+
+    Returns `out_wav` on success, or None so caller falls back gracefully to procedural crowd ambience.
+    """
+    if out_wav.exists() and out_wav.stat().st_size > 16384:
+        return out_wav
+    if not fal_key:
+        return None
+    try:
+        from musicstudio.media_providers import download_media, poll_fal, submit_fal
+
+        body = {
+            "prompt": (
+                "Authentic live arena concert crowd cheering enthusiastically, thousands of fans clapping hands "
+                "and cheering with excited whistles and warm stadium room ambience, pure audience reaction only"
+            ),
+            "negative_prompt": "music, singing, vocals, guitar, drums, beat, synthesizer, microphone feedback, talking",
+            "duration": 12,
+            "num_steps": 25,
+            "cfg_strength": 4.5,
+        }
+        task_id = submit_fal(fal_key, "fal-ai/mmaudio-v2/text-to-audio", body)
+        result = None
+        for _ in range(40):
+            result = poll_fal(fal_key, "fal-ai/mmaudio-v2/text-to-audio", task_id)
+            if result is not None:
+                break
+            _time.sleep(1.5)
+        if not isinstance(result, dict):
+            return None
+        media_url = (
+            (result.get("audio") or {}).get("url")
+            or (result.get("video") or {}).get("url")
+            or ""
+        )
+        if not media_url:
+            return None
+        with _tempfile.TemporaryDirectory(prefix="crowd-cheer-") as td:
+            raw_dl = Path(td) / "crowd_raw.bin"
+            download_media(media_url, media_hosts, raw_dl, limit=64 * 1024 * 1024)
+            out_wav.parent.mkdir(parents=True, exist_ok=True)
+            tmp_wav = out_wav.with_suffix(".tmp.wav")
+            subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                    "-i", str(raw_dl),
+                    "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+                    str(tmp_wav),
+                ],
+                check=True, capture_output=True, timeout=60,
+            )
+            tmp_wav.replace(out_wav)
+        return out_wav if out_wav.exists() and out_wav.stat().st_size > 16384 else None
+    except Exception:
+        return None
+
+
 def generate_clip_foley_mmaudio(
     fal_key: str,
     clip_path: Path,
@@ -1012,7 +1075,7 @@ def check_clip_motion_qa(clip_path: Path, openai_key: str, context: dict | None 
                                         + ctx_line
                                         + "Flag the clip (`pass: false`) ONLY if you see CLEAR, UNMISTAKABLE defects that a human viewer would immediately notice: "
                                         "(1) obvious hallucinated extra people/crowds/objects that don't belong, "
-                                        "(2) obvious duplicate or extra limbs, arms, hands, legs, wings, or extra heads (e.g. multi-headed glitch on a single-headed character), "
+                                        "(2) obvious duplicate or extra limbs, arms, hands, legs, wings, extra heads, OR anatomically impossible 180-degree backwards head turns / twisted necks where a performer's head faces the opposite direction from their torso/shoulders, "
                                         "(3) ONLY in explicitly ancient, historical, or mythological scenes: obvious anachronistic modern items like wristwatches/phones/modern clothes (NEVER flag wristwatches, microphones, phones, speakers, or modern attire in contemporary, modern, or live-concert scenes!), "
                                         "(4) severely melted/grotesque faces or broken morphing/teleporting across frames, or "
                                         "(5) unwanted garbled text, watermarks, or accidental captions burned into the frame. "
@@ -1147,6 +1210,8 @@ def adapt_prompt_for_model(prompt: str, target_model: str, media_kind: str, open
         "nano": "Google Nano Banana (Gemini Image): strictly POSITIVE vivid cinematic photography prose; zero negative phrases ('no extra...', 'without...'); crisp natural anatomy with one head & two arms/wings per character, rich lighting and depth.",
         "flux": "Black Forest Labs Flux 2 / Flux Pro Ultra: rich photographic lens, lighting, skin/fabric/environment micro-textures, clear spatial separation between subjects, strictly POSITIVE phrasing with zero negative tokens.",
         "z_image": "Z-Image Turbo: concise, concrete, razor-sharp photographic composition and lighting cues (<= 140 words); do not include negative constraints because negative_prompt is sent separately.",
+        "local_vastai": "Self-hosted LTX-2.5 (1080p native video + audio, 1-12s): self-contained single-take cinema prompt with screen-position anchoring ('On the left... On the right...'), face-visible framing (front/3/4 view, smooth camera arcs <= 45 degrees, never 360 back-turning spins), one continuous pose/action, locked skin tone/markings/props, body language & facial expressions strictly matching context (intense/serene for mythology/epic, never unmotivated smiling), and explicit audio/speech cues (regional dialogue in clear Romanized phonetics). Strictly POSITIVE phrasing (<= 140 words).",
+        "ltx25": "Self-hosted LTX-2.5 (1080p native video + audio, 1-12s): self-contained single-take cinema prompt with screen-position anchoring ('On the left... On the right...'), face-visible framing (front/3/4 view, smooth camera arcs <= 45 degrees, never 360 back-turning spins), one continuous pose/action, locked skin tone/markings/props, body language & facial expressions strictly matching context (intense/serene for mythology/epic, never unmotivated smiling), and explicit audio/speech cues (regional dialogue in clear Romanized phonetics). Strictly POSITIVE phrasing (<= 140 words).",
         "omni12": "Google Gemini Omni 1.2 Flash (Google Flow video): vivid, natural, continuous 16:9 live-action cinematography with subtle breathing/cloth/cloud/light physics, expressive serene facial motion, strictly POSITIVE phrasing (<= 130 words).",
         "veo31": "Google Veo 3.1 Fast video: concise physical camera movement, believable aerodynamic/cloth/water physics, continuous single-take motion, natural lighting shifts, strictly POSITIVE phrasing (<= 130 words).",
         "kling25": "Kling 2.5 Turbo Pro video: clear kinetic subject motion, smooth camera trajectory, stable consistent faces and wardrobe, crisp action beats (<= 140 words); negative constraints are sent separately.",
@@ -2084,6 +2149,9 @@ def direct_multicam_concert_from_audio(
     narrative_structure: str = "",
     visual_bible: str = "",
     venue_setting: str = "",
+    start_scene: str = "auto",
+    climax_scene: str = "auto",
+    concert_style: str = "live_band",
 ) -> dict:
     """Multi-Cam Broadcast Mode for Concerts ONLY (completely separate from Standard mode!).
 
@@ -2158,57 +2226,185 @@ def direct_multicam_concert_from_audio(
             except Exception:
                 pass
 
-    if actual_dur <= 40.0:
-        target_cams = min(9, max(6, len(roster_lines) + 3))
-        _cam_rules = (
-            f"   - 2 `vocal_closeup` cameras (4s each, DIFFERENT angles — e.g. tight front close-up + dynamic 3/4 side angle): Hero Lead Singer close-ups for the peak vocal hooks with exact `sung_lyrics` (handheld mic slightly below the chin so lips stay clearly visible).\n"
-            f"   - 1–2 DISTINCT `instrument` cameras (4s each) per instrumentalist in BAND ROSTER (tight hands/instrument close-up + medium on-stage angle).\n"
-            f"   - 2 `crowd` / `interior_stage` / `wide_band` cameras (4s each) matching the exact concert venue & time of day.\n"
+    # Randomize stage-chemistry interaction pattern per song so consecutive concerts never repeat the same
+    # 2-person template (YPP non-repetitiveness): sometimes a 2-person duo, sometimes a 3-person jam huddle,
+    # sometimes an all-band center-stage jam, and sometimes 0 forced chemistry shots (pure solo/instrument/crowd)!
+    import hashlib as _hl_chem
+    _chem_seed = int(_hl_chem.sha256(f"{song_title}|{actual_dur:.1f}|{len(roster_lines)}".encode("utf-8")).hexdigest()[:8], 16)
+    _chem_modes = [
+        "duo",       # 2 band members interacting mid-solo
+        "trio",      # 3 band members jamming/hyping together
+        "all_band",  # all band members converging in a high-energy stage huddle
+        "none",      # pure individual/instrument/crowd/wide cuts — no forced interaction shot
+    ]
+    _chem_mode = _chem_modes[_chem_seed % len(_chem_modes)]
+    if _chem_mode == "duo":
+        _chem_rule_short = (
+            "   - 1 `duo_chemistry` camera (5s): Organic 2-shot stage chemistry — pick ANY 2 band members (vary the pairing naturally, e.g. Vocalist + Guitarist, or Percussionist + Keyboardist) turning toward each other mid-solo with genuine smiles/energy!\n"
         )
-    elif actual_dur <= 80.0:
-        target_cams = min(12, max(9, len(roster_lines) * 2 + 2))
+        _chem_rule_long = "1 organic 2-shot stage chemistry camera between ANY 2 band members"
+    elif _chem_mode == "trio":
+        _chem_rule_short = (
+            "   - 1 `duo_chemistry` camera (5s): Organic 3-member stage jam huddle — 3 band members leaning in together mid-riff, trading grooves and hyping each other up with authentic live energy!\n"
+        )
+        _chem_rule_long = "1 organic 3-member stage jam chemistry camera"
+    elif _chem_mode == "all_band":
+        _chem_rule_short = (
+            "   - 1 `duo_chemistry` camera (5s): High-energy ALL-BAND stage huddle/jam — the whole band converging together mid-chorus with huge live smiles, synchronized grooves, and crowd-facing energy!\n"
+        )
+        _chem_rule_long = "1 high-energy all-band stage huddle/jam camera"
+    else:
+        _chem_rule_short = (
+            "   - 1 extra distinct `instrument` OR `wide_band` camera (5s) (for this concert, skip forced group-huddle chemistry shots and keep every cut focused on pure solo virtuosity, crowd energy, and sweeping wide angles!).\n"
+        )
+        _chem_rule_long = "pure solo instrument virtuosity (skip forced group-huddle chemistry shots on this concert)"
+
+    # Randomize 2 distinct high-voltage climax camera archetypes per >1-min concert (or honor explicit user dropdown!)
+    import random as _rnd_clx
+    _clx_rng = _rnd_clx.Random(_chem_seed ^ 0x5A3C9)
+    _climax_pool = [
+        ("spider_cam_tl", "climax_crane", "Dramatic spider-cam / jib swoop starting high in the back top-left arena rafters gliding diagonally down across the glowing crowd straight toward the center-stage lead singer & full band as strobes and spark fountains erupt!"),
+        ("balcony_jib_tr", "climax_crane", "Sweeping stadium jib arc starting from the back top-right balcony gliding diagonally across the arena floor straight into a hero reveal of the full band & blazing stage lights!"),
+        ("orbit_180_singer", "climax_orbit", "High-voltage 180° Steadicam orbit circling smoothly around the lead singer & center stage as volumetric laser shafts, rim-lights, and floating confetti sweep dynamically past the lens!"),
+        ("pit_dolly_rush", "climax_crane", "High-energy low-angle pit dolly rush gliding rapidly along the front barricade past cheering raised hands straight up toward the lead singer and roaring stage rigs!"),
+        ("crane_pull_out", "climax_crane", "Soaring crane pull-out starting tight on the center-stage band and rising dramatically up & back into the rafters to reveal the entire glowing stadium & sea of phone flashlights!"),
+        ("rear_stage_rise", "climax_orbit", "Dramatic rear-stage crane rise lifting smoothly from behind the band over the singer's silhouette straight out into the cheering crowd & exploding confetti cannons!"),
+        ("orbit_360_stadium", "climax_orbit", "Breathtaking medium-wide 360-degree stadium orbit circling completely around the entire band on center stage — sweeping past every musician, blazing stage rigs, volumetric laser beams, and the 360-degree sea of cheering fans with glowing phone flashlights!"),
+        ("aerial_back_to_stage", "climax_crane", "Breathtaking elevated aerial drone glide starting high at the back of the packed arena gliding smoothly forward and slightly sideways high ABOVE thousands of cheering audience hands, glowing phone flashlights, and laser shafts looking toward the distant glowing concert stage (ANTI-DRIFT RULE: stay high and wide over the audience — NEVER fly close enough to the distant stage to invent close-up strangers!)"),
+        ("aerial_stage_to_back", "climax_crane", "Epic sweeping aerial drone pull-back rising smoothly backward and upward from high above the cheering front crowd over the roaring sea of audience hands, erupting confetti cannons, and sweeping stadium spotlights toward the back of the arena!"),
+    ]
+    _clx_req = (climax_scene or "auto").strip().lower()
+    _clx_match = [x for x in _climax_pool if x[0] == _clx_req]
+    if _clx_match:
+        _clx_others = [x for x in _climax_pool if x[0] != _clx_req]
+        _picked_clx = [_clx_match[0], _clx_rng.choice(_clx_others)]
+    else:
+        _picked_clx = _clx_rng.sample(_climax_pool, 2)
+    _climax_rules_txt = "".join(f"     * `{ck}`: {cd}\n" for _, ck, cd in _picked_clx)
+
+    # Randomize Cut 1 opening framing per concert when 'auto', or honor the user's explicit Start Scene dropdown!
+    _opening_styles = [
+        ("lead_closeup", "Open Cut 1 on a tight 85mm front `vocal_closeup` of the Lead Singer singing straight into the lens with creamy stage bokeh!"),
+        ("lead_side_closeup", "Open Cut 1 on a dynamic 3/4 side-profile `vocal_closeup` of the Lead Singer bathed in rim-light and concert haze!"),
+        ("lead_pull_out", "Open Cut 1 on a tight `vocal_closeup` of the Lead Singer that dollies out (`pull_out`) to reveal the blazing stage!"),
+        ("stage_full_band", "Open Cut 1 on a crisp medium-wide `wide_band` shot of the entire band performing together on the lit-up stage!"),
+        ("arena_back_long", "Open Cut 1 on a dramatic long shot from the back of the arena (`wide_band` / `climax_crane`) dollying straight in to center stage!"),
+        ("aerial_back_to_stage", "Open Cut 1 on a breathtaking sweeping aerial drone fly-in (`climax_crane`) gliding forward from the back of the arena right over thousands of cheering audience hands straight to the front of the blazing stage!"),
+        ("reverse_crowd_reveal", "Open Cut 1 on the iconic behind-the-band `interior_stage` laser & glowing-crowd reveal before cutting to the band!"),
+        ("crowd_ignition", "Open Cut 1 on lit-up cheering `crowd` fans & rising stage beams as the beat drops straight into the lead singer!"),
+    ]
+    _st_req = (start_scene or "auto").strip().lower()
+    _st_match = [x for x in _opening_styles if x[0] == _st_req]
+    _open_key, _open_instruction = _st_match[0] if _st_match else _clx_rng.choice(_opening_styles)
+
+    if actual_dur <= 60.0:
+        target_cams = min(8, max(7, len(roster_lines) + 3))
+        _cam_dur_master = 5
         _cam_rules = (
-            f"   - 2–3 `vocal_closeup` cameras (4s each, DIFFERENT camera angles): Hero Lead Singer close-ups, EACH dedicated to ONE specific 2.2s–3.5s vocal hook/chorus line with exact `sung_lyrics` (mic slightly below chin).\n"
-            f"   - 2 DISTINCT `instrument` cameras (4s each) per instrumentalist in BAND ROSTER (tight hands close-up + dynamic stage angle).\n"
-            f"   - 2–3 `crowd` / `interior_stage` / `wide_band` cameras (4s each) matching the exact concert venue & time of day.\n"
+            f"   - 2 `vocal_closeup` cameras (5s each, DIFFERENT angles — e.g. tight front 85mm f/1.4 close-up + dynamic 3/4 side profile): Hero Lead Singer close-ups for peak vocal hooks with exact `sung_lyrics` (handheld mic held slightly below chin so lips stay 100% visible, creamy bokeh stage lights behind). DUET ROUTING: if BOTH male and female vocals are heard in the audio and both genders exist in BAND ROSTER, assign 1 `vocal_closeup` to the Male Vocalist and 1 `vocal_closeup` to the Female Vocalist, placing each ONLY when that gender's voice is singing!\n"
+            f"   - 1 DISTINCT `instrument` camera (5s each) for EVERY instrumentalist in BAND ROSTER (do NOT skip the keyboardist or any cast member! Tight 45° side-angle hands/instrument close-up with shallow bokeh, matching exact Stage Hero instrument color — NEVER a locked front-on wide shot!).\n"
+            f"{_chem_rule_short}"
+            f"   - 2 `crowd` / `interior_stage` / `wide_band` cameras (5s each) matching THIS exact venue & time of day: include at least ONE iconic behind-the-band over-the-shoulder reverse angle looking out past the singer's back into the cheering sea of fans & phone flashlights (`interior_stage`) OR pure audience-only lit-up front-row cheering fans (`crowd`, NO band on stage), plus ONE dynamic medium-wide diagonal pit/crane `wide_band` shot (STRICTLY ONLY the cast band members, ZERO extra uncast drummers!).\n"
         )
     else:
-        target_cams = min(16, max(12, len(roster_lines) * 2 + 4))
+        # Cost-smart Multi-Angle Master Camera Pool for >1 min concerts:
+        # 1-3 min: 12-14 Master Cams (8s); >3 min: 14-16 Master Cams (8s) — giving EVERY character
+        # distinct physical angles (Front 85mm / Left 3/4 Profile / Right 3/4 Profile) so cutting feels
+        # like a true multi-cam TV broadcast with minimal digital cropping and zero facial drift!
+        if actual_dur <= 185.0:
+            target_cams = min(14, max(12, len(roster_lines) * 2 + 5))
+            _vocal_cam_cnt = 3
+            _inst_cam_txt = "4–5"
+            _crowd_wide_txt = "3"
+            _macro_rule_txt = ""
+        else:
+            target_cams = min(16, max(14, len(roster_lines) * 2 + 7))
+            _vocal_cam_cnt = 4
+            _inst_cam_txt = "5–6"
+            _crowd_wide_txt = "3–4"
+            _macro_rule_txt = (
+                "   - 1 MACRO STAGE-DETAIL CUTAWAY (`instrument`, 8s): Ultra-cinematic shallow-DOF close-up of fingers flying across guitar frets / keyboard keys / percussion drumhead catching stage sparks & rim-light — pure Coldplay / AR Rahman concert-film texture!\n"
+            )
+        _cam_dur_master = 8
         _cam_rules = (
-            f"   - 3–5 `vocal_closeup` cameras (4s each, DIFFERENT camera angles): Hero Lead Singer close-ups, EACH dedicated to ONE specific 2.2s–3.5s vocal hook or chorus line with its EXACT `sung_lyrics` (mic slightly below chin). NEVER recycle a `vocal_closeup` camera on a DIFFERENT lyric (only on an identical repeated chorus!).\n"
-            f"   - 2 DISTINCT `instrument` cameras (4s each) per instrumentalist in BAND ROSTER (tight hands/instrument close-up + medium on-stage profile).\n"
-            f"   - 3–4 `crowd` / `interior_stage` / `wide_band` cameras (4s each) matching the exact concert venue & time of day:\n"
-            f"     * `crowd`: joyful crowd energy in THIS exact venue.\n"
-            f"     * `interior_stage`: sweeping architectural/scenic venue angle, stage-wing view, or over-the-shoulder from behind the singer looking out across the crowd (mouth not visible!).\n"
-            f"     * `wide_band`: full-band wide establishing shot showing the entire band locked on the concert stage in this exact venue.\n"
+            f"   - {_vocal_cam_cnt} MULTI-ANGLE `vocal_closeup` cameras (8s each — MANDATORY DISTINCT ANGLES: Camera A = Tight Front 85mm f/1.4 Hero, Camera B = Dynamic Left 3/4 Side Profile Bokeh, Camera C = Dynamic Right 3/4 Side Profile / Low-Angle Hero{' + Camera D = Duet Partner Side Profile' if _vocal_cam_cnt >= 4 else ''}): Hero Lead Singer close-ups with exact `sung_lyrics` (mic slightly below chin, lips unobstructed). NEVER put two vocal close-ups on the exact same front-on angle! DUET ROUTING: if BOTH male and female vocals are heard in the audio and both genders exist in BAND ROSTER, split these multi-angle `vocal_closeup` cameras across BOTH the Male Vocalist (Front + Side) and Female Vocalist (Front + Side) and place each STRICTLY at timestamps where that gender's voice is singing (zero wrong-gender lip-sync)!\n"
+            f"   - {_inst_cam_txt} MULTI-ANGLE `instrument` & `duo_chemistry` cameras (8s each): cover EVERY instrumentalist in BAND ROSTER with varied angles (alternate Front-45° Left, Side-45° Right, and Low-Angle Hero so key musicians have 2 distinct camera angles instead of repeating one static shot!) + {_chem_rule_long}.\n"
+            f"{_macro_rule_txt}"
+            f"   - 2 HIGH-VOLTAGE CLIMAX CAMERAS (8s each) designed specifically for peak chorus drops & beat climaxes:\n"
+            f"{_climax_rules_txt}"
+            f"   - {_crowd_wide_txt} `crowd` / `interior_stage` / `wide_band` cameras (8s each) matching the exact concert venue & time of day (STRICTLY ONLY the cast band members — ZERO uncast drummers!):\n"
+            f"     * `crowd`: camera positioned at the front stage edge LOOKING OUT INTO THE AUDIENCE (strictly NO stage or band behind the fans — behind them are only arena seating tiers & phone flashlights!) showing ecstatic front-row fans facing TOWARD the camera/stage smiling, singing & clapping bathed in colorful stage light!\n"
+            f"     * `interior_stage`: iconic behind-the-band over-the-shoulder reverse angle looking past the singer's silhouette straight out into the sea of fans & volumetric laser shafts (mouth not visible!).\n"
+            f"     * `wide_band` (MULTI-ANGLE STAGE-WING COVERAGE for >1 min!): NEVER use flat front-facing horizontal lineups! Use **Stage-Left Wing 45° diagonal** (camera on the left side of the stage shooting across the guitarist/keyboardist toward the lead singer with deep foreground-to-background stage depth) AND **Stage-Right Wing 45° diagonal** (camera on the right side of the stage shooting across the percussionist/vocalist toward the blazing arena rigs) — giving true 3D multi-camera on-stage perspective!\n"
+            f"   - FULL-CONCERT BOOKENDS: Open Cut 1 with rising stage lights / crowd anticipation as the show ignites, and close the final cut with the peak finale — confetti drifting, band raising arms/instruments or bowing together as the crowd erupts!\n"
         )
-    target_cuts = max(9, min(110, int(round(actual_dur / 2.7))))
+    _is_rave_mode = (concert_style or "live_band").strip().lower() in {"psytrance_rave", "dj_festival"}
+    _is_devotional_epic = (concert_style or "live_band").strip().lower() == "devotional_epic"
+    if _is_devotional_epic:
+        target_cams = 8 if actual_dur <= 60.0 else (10 if actual_dur <= 185.0 else 12)
+        _cam_dur_master = 5 if actual_dur <= 60.0 else 8
+        _cam_rules = (
+            f"   - DEVOTIONAL EPIC MODE (T-SERIES / BAAHUBALI HYBRID: 40% Firelit Duet Singers + 60% Colossal Mythic VFX Spectacle!):\n"
+            f"   - 2–3 DUET `vocal_closeup` cameras ({_cam_dur_master}s each, STRICT GENDER ROUTING!): Create at least ONE Male Lead Vocalist close-up (`featured_members` = male singer) AND ONE Female Lead Vocalist close-up (`featured_members` = female singer, if a female vocalist is in roster — otherwise a 2nd dramatic firelit vocal angle) in blazing temple/ghat firelight! LISTEN to the MP3 and place the MALE singer camera ONLY at timestamps where a MALE voice sings, and the FEMALE singer camera ONLY where a FEMALE voice sings!\n"
+            f"   - 4–5 COLOSSAL `mythic_vfx` cameras ({_cam_dur_master}s each): 200-foot cosmic deity manifesting inside swirling slate-teal storm clouds & lightning, army of torch-bearing devotees in orange dhotis on a sacred river ghat, macro war-drums/damru exploding with fire embers, and crashing sacred river waves — ZERO microphones, pure blockbuster VFX!\n"
+            f"   - 2 HIGH-VOLTAGE CLIMAX CAMERAS ({_cam_dur_master}s each) for peak devotional eruptions:\n"
+            f"{_climax_rules_txt}"
+            f"   - 1–2 `crowd` / `wide_band` sacred torch-bearing devotee spectacle cameras ({_cam_dur_master}s each)!\n"
+        )
+        target_cuts = max(10, min(120, int(round(actual_dur / 2.5))))
+    elif _is_rave_mode:
+        target_cams = 8 if actual_dur <= 60.0 else (10 if actual_dur <= 185.0 else 12)
+        _cam_dur_master = 5 if actual_dur <= 60.0 else 8
+        _cam_rules = (
+            f"   - RAVE / FESTIVAL IMPACT MODE (ZERO handheld-mic pop singers! Focus 100% on visceral physical impact, monumental stage sculpture & festival drops!):\n"
+            f"   - 3–4 VISCERAL PERCUSSION / DJ / ACTION cameras (`instrument`, {_cam_dur_master}s each): dramatic low-angle 45° close-ups of tribal/dhol/damru drummers slamming massive drums with **DUST, ASH & SPARKS EXPLODING OFF THE DRUMHEAD**, DJ hands on glowing decks, or intense fire/rave dancers in thick rim-lit fog & dark steel-blue/amber contrast!\n"
+            f"   - 2 MONUMENTAL STAGE / SILHOUETTE cameras (`wide_band`, {_cam_dur_master}s each): towering backlit stage sculpture / cosmic deity silhouette framed by sweeping volumetric searchlights & swirling ash!\n"
+            f"   - 2 HIGH-VOLTAGE CLIMAX CAMERAS ({_cam_dur_master}s each) for peak 145 BPM rave drops:\n"
+            f"{_climax_rules_txt}"
+            f"   - 2–3 `crowd` / `interior_stage` cameras ({_cam_dur_master}s each): ecstatic silhouetted & stage-lit rave crowd with hands in the air, volumetric laser tunnels, and rear-stage reverse beams!\n"
+        )
+        target_cuts = max(14, min(180, int(round(actual_dur / 1.85))))
+    else:
+        target_cuts = max(9, min(110, int(round(actual_dur / 2.7))))
 
     prompt = (
-        f"You are an elite live-concert multi-camera broadcast director (Sunburn / MTV Unplugged style). "
+        f"You are an elite live-concert multi-camera broadcast director (Coldplay / AR Rahman / Coachella live broadcast style). "
         f"LISTEN carefully to the complete finished concert song attached (EXACT duration: {actual_dur:.2f}s; Title: '{song_title}').\n\n"
         f"BAND ROSTER (STRICT ONE-INSTRUMENT-PER-MEMBER — NEVER invent uncast instruments!):\n{roster_text}\n\n"
         f"{'MANDATORY CONCERT VENUE & TIME-OF-DAY (KEEP EVERY CAMERA FAITHFUL TO THIS EXACT ENVIRONMENT & LIGHTING): ' + venue_setting + chr(10) if venue_setting else ''}"
         f"{'CONCERT ARC: ' + narrative_structure + chr(10) if narrative_structure else ''}"
         f"{'VISUAL BIBLE: ' + visual_bible[:800] + chr(10) if visual_bible else ''}"
         f"{'LYRICS: ' + lyrics_text[:1000] + chr(10) if lyrics_text else ''}\n"
-        f"TASK (TWO PARTS — 100% OMNI-NATIVE LIP-SYNC + BROADCAST VARIETY):\n"
+        f"TASK (TWO PARTS — 100% REAL LIVE CONCERT BROADCAST):\n"
         f"1. `cameras`: Design EXACTLY {target_cams} Master Stage Cameras (strictly NO MORE than {target_cams} cameras!):\n"
         f"{_cam_rules}"
-        f"   - ALL musicians stay ON the concert stage floor (NEVER in the crowd), feet grounded (NO jumping), every keyboard/DJ deck on a solid floor stand and every carried drum/guitar on a visible strap (never floating), strictly NO readable text/signage/brand logos anywhere!\n"
-        f"   - LIVE MULTI-CAM STAGE POSITION CONTINUITY: Keep every musician and instrument at their SAME stage position across all cameras (only small natural performance movement). For `vocal_closeup` and `instrument` cameras, move ONLY the broadcast camera to zoom tightly (85mm f/1.4) onto that musician right at their stage spot with the rest of the band naturally visible softly blurred in shallow bokeh behind/beside them — NEVER write them alone on an empty center stage!\n"
+        f"   - AUTHENTIC LIVE-STAGE HARDWARE & HUMAN REALISM: Include subtle grounded concert details — matte-black floor wedge monitors along stage front, subtle mic/guitar cables, in-ear monitors (IEMs), volumetric stage haze catching hot rim-light, and natural concert skin sheen under spotlights (NEVER sterile/airbrushed AI perfection; strictly NO brand logos or readable text on LED walls!).\n"
+        f"   - DYNAMIC VERSE → CHORUS → CLIMAX LIGHT SHOW: Within THIS exact same venue, evolve the stage lighting cues across cameras — moody focused spotlight beams for intimate verse vocal shots, explosive strobe/beam bursts & spark fountains for chorus drops, and warm house-lights + floating confetti for climax/crowd cameras!\n"
+        f"   - LIVE BROADCAST CAMERA FEEL: Describe natural handheld shoulder-rig / pit Steadicam / sweeping jib micro-movement & subtle focus breathing in `motion_prompt` (never robotic tripod stillness!).\n"
+        f"   - BEAT-SYNCED LIVE CONCERT GROOVE & LIGHT DANCE STEPS: Whenever high-energy beats play (especially on `duo_chemistry`, `wide_band`, and upbeat chorus `vocal_closeup` shots with male/female singers), choreograph lively, grounded, beat-synced concert groove movements in `motion_prompt` — rhythmic shoulder bounces, light side-step sways, synchronized duet stage grooves, and expressive beat-timed hand gestures! Keep feet grounded on stage (no wild jumping/flips) and keep singers' faces clearly angled toward camera on `vocal_closeup` cuts so lip-sync stays razor-sharp.\n"
+        f"   - ALL musicians stay ON the concert stage floor (NEVER in the crowd), feet grounded (NO jumping), every keyboard/DJ deck on a solid floor stand and every carried drum/guitar on a visible strap (never floating)!\n"
         f"2. `edl`: Design a rapid live-broadcast Edit Decision List of ~{target_cuts} contiguous 2.0s–3.8s cuts covering 0.00s to {actual_dur:.2f}s:\n"
         f"   - Cut right on every musical beat, drum fill, guitar/keyboard/flute solo, vocal hook, and chorus drop!\n"
         f"   - SOARING HIGH-NOTE CLIMAX RULE: Whenever the singer holds a sustained 8s–15s high note or emotional vocal climax in the audio, stay continuously on the Lead Singer across 2–3 consecutive DIFFERENT `4s` vocal/over-the-shoulder angles (e.g., Tight Front Close-Up -> Sweeping 3/4 Side Profile -> Low-Angle Hero / Over-the-Shoulder Crowd Reveal) so the full high note builds goosebumps with zero face drift!\n"
-        f"   - Place each `vocal_closeup` camera ONLY at the exact timestamp where its `sung_lyrics` are actually sung in the audio! During other vocal lines or transitions, cut dynamically between `crowd`, `interior_stage`, `wide_band`, and `instrument` cameras so there is NEVER an out-of-sync mouth!\n"
-        f"   - NEVER place the same `camera_index` twice in a row — alternate angles dynamically like a real multi-cam concert broadcast!\n\n"
+        f"   - OPENING HOOK (Cut 1): {_open_instruction}\n"
+        f"   - STRICT NO-SILENT-SINGER RULE (CRITICAL!): Whenever vocals are being sung in the audio, NEVER show the Lead Singer's face silent/idle! Either cut to `instrument` (musicians/orchestra), `crowd` (audience), or `interior_stage` (behind-the-band silhouette where mouth is hidden), OR if the Lead Singer IS visible in frame (whether solo `vocal_closeup` OR `duo_chemistry` with another musician), the singer MUST be actively singing into their mic and the cut will be lip-synced! Place `duo_chemistry` cuts without singing ONLY during instrumental riffs/breaks.\n"
+        f"   - Place each `vocal_closeup` camera ONLY at the exact timestamp where its `sung_lyrics` are actually sung in the audio!\n"
+        f"   - UNIFIED 360° ARENA & LIGHTING LOCK: EVERY SINGLE `image_prompt` across all {target_cams} cameras MUST describe the EXACT SAME arena architecture, stage LED backdrop design, and cohesive lighting palette (NEVER switch one camera to a red stage, another to cold steel-blue, another to warm brown — Post-Processing handles smooth 5-Act color evolution!).\n"
+        f"   - ANTI-DRIFT I2V MOTION PHYSICS: Write every `motion_prompt` for natural 1x real-time continuous motion that NEVER hallucinates off-screen people or morphs the arena — use steady smooth 25°–45° arcs, gentle crane rises, or high-altitude over-audience aerial glides (NEVER ask an aerial drone starting 150ft back to fly all the way into a close-up of the stage!).\n"
+        f"   - NEVER place the same `camera_index` twice in a row — alternate angles dynamically like a real multi-cam concert broadcast!\n"
+        f"   - DIRECTOR CAMERA-MOVEMENT CHOREOGRAPHY: For EVERY cut in `edl`, YOU (as the live-broadcast TV director listening to the exact song) dictate the exact `camera_move` combination that best matches the beat & energy! Choose from: "
+        f"`original` (clean native 1080p — ALWAYS use on 1st appearance of each camera and on vocal lip-sync close-ups!), "
+        f"`push_in`, `pull_out`, `pan_left`, `pan_right`, "
+        f"`dolly_in_pan_right`, `dolly_in_pan_left`, `dolly_out_pan_right`, `dolly_out_pan_left`, "
+        f"`handheld_sway`, `punch_in_left`, `punch_in_right`, `diagonal_swoop_tl`, `diagonal_swoop_tr`, `top_drop_zoom`, `whip_zoom_center`, `mirror_crowd` (ONLY on pure audience-only crowd shots — NEVER on band members!). "
+        f"Mix compound moves (`dolly_in_pan_right`, `dolly_out_pan_left`, etc.) creatively with multi-angle shots so no two consecutive cuts feel repetitive!\n\n"
         f"Return STRICT JSON ONLY:\n"
         f'{{"cameras": ['
         f'{{"camera_index": 0, "camera_type": "vocal_closeup", "dominant_instrument": "lead vocals", "featured_members": ["Name"], "sung_lyrics": "exact chorus phrase strictly in the song\'s NATIVE SCRIPT matching LYRICS (e.g. Telugu script for Telugu, Hindi Devanagari for Hindi — NEVER translated or Romanized into English; or empty)", '
         f'"vocal_delivery": "exact vocal intensity heard in the audio (e.g. soaring high-note belt with head tilted back & wide-open sustain, fast rhythmic punchy chorus, or soft soulful intimate delivery)", '
         f'"image_prompt": "16:9 ARRI Alexa on-stage shot framing", "motion_prompt": "natural 1x real-time speed performance motion"}}'
         f'], "edl": ['
-        f'{{"start_sec": 0.0, "end_sec": 2.6, "camera_index": 0, "musical_moment": "opening beat"}}'
+        f'{{"start_sec": 0.0, "end_sec": 2.6, "camera_index": 0, "camera_move": "original", "musical_moment": "opening beat"}}'
         f"]}}"
     )
 
@@ -2273,9 +2469,7 @@ def direct_multicam_concert_from_audio(
                 cam_t = "wide_band"
             else:
                 cam_t = "instrument"
-        # Ultra-sharp 4s multi-angle Omni clips across ALL camera types:
-        # keeps faces & hands 100% razor-sharp with ZERO temporal drift while giving 2x richer camera variety!
-        cam_dur = 4
+        cam_dur = _cam_dur_master
         cameras_out.append(
             {
                 "index": idx,
@@ -2315,42 +2509,175 @@ def direct_multicam_concert_from_audio(
     rem = actual_dur - sum(norm_durs)
     norm_durs[-1] = max(1.8, norm_durs[-1] + rem)
 
-    cam_cursor: dict[int, float] = {i: 0.0 for i in range(n_cams)}
+    # YPP-Safe Camera Choreography Scheduler (Anti-Repetition + Millisecond Drift Lock):
+    # - Hard 3-cut cooldown before any Master Camera repeats
+    # - Rotates non-overlapping sub_start_sec windows + distinct supersampled camera_move on every reuse
+    # - Assigns progressive 5-Act live light-show grades (act1_cobalt -> act2_amber -> act3_magenta -> act4_gold -> act5_finale)
+    # - Caps vocal_closeup lip-sync budget at 55s cumulative (~$2.75 max even on a 5-min concert!)
+    import random as _rnd_edl
+    _edl_rng = _rnd_edl.Random(_chem_seed)
+    _moves_wide = [
+        "push_in", "pull_out", "pan_left", "pan_right", "handheld_sway",
+        "dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "dolly_out_pan_left",
+    ]
+    _moves_solo = [
+        "push_in", "pull_out", "pan_left", "pan_right", "handheld_sway",
+        "dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "dolly_out_pan_left",
+    ]
+    _moves_crowd = [
+        "mirror_crowd", "push_in", "pull_out", "pan_right", "pan_left", "handheld_sway",
+        "dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "diagonal_swoop_tl",
+    ]
+    _moves_climax = [
+        "dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "dolly_out_pan_left",
+        "push_in", "pull_out", "diagonal_swoop_tl", "top_drop_zoom", "diagonal_swoop_tr", "whip_zoom_center",
+    ]
+    _edl_rng.shuffle(_moves_wide)
+    _edl_rng.shuffle(_moves_solo)
+    _edl_rng.shuffle(_moves_crowd)
+    _edl_rng.shuffle(_moves_climax)
+    _speed_cycle = [1.0, 1.03, 0.97, 1.02, 0.98]
+
+    cam_reuse_count: dict[int, int] = {i: 0 for i in range(n_cams)}
+    recent_cams: list[int] = []
+    lipsync_budget_used = 0.0
+    _MAX_LIPSYNC_SEC = 55.0
     edl_out: list[dict] = []
     cur_t = 0.0
-    prev_cam = -1
     for idx, (e, d) in enumerate(zip(valid_edl, norm_durs)):
         ci = int(e.get("camera_index") or 0) % n_cams
-        if ci == prev_cam:
-            # Break ties using a non-vocal cutaway (crowd/interior/instrument/wide) so we never inject an unaligned vocal face!
-            if non_vocal_cams:
-                ci = next((nv for nv in non_vocal_cams if nv != prev_cam), (ci + 1) % n_cams)
-            else:
-                ci = (ci + 1) % n_cams
-        prev_cam = ci
+        # Enforce 3-cut cooldown AND avoid identical camera_type back-to-back on non-vocal cuts
+        _cd_len = min(3, max(1, n_cams - 2))
+        _prev_type = str(cameras_out[recent_cams[-1]].get("camera_type") or "") if recent_cams else ""
+        _cur_type = str(cameras_out[ci].get("camera_type") or "")
+        if ci in recent_cams[-_cd_len:] or (_prev_type and _cur_type == _prev_type and _cur_type != "vocal_closeup"):
+            _cands = [nv for nv in non_vocal_cams if nv not in recent_cams[-_cd_len:] and str(cameras_out[nv].get("camera_type") or "") != _prev_type]
+            if not _cands:
+                _cands = [nv for nv in non_vocal_cams if nv not in recent_cams[-_cd_len:]]
+            if not _cands:
+                _cands = [k for k in range(n_cams) if k not in recent_cams[-_cd_len:]]
+            if _cands:
+                # Pick randomly among the least-used candidates so cut order never feels mechanically repetitive
+                _min_u = min(cam_reuse_count[k] for k in _cands)
+                _least_used = [k for k in _cands if cam_reuse_count[k] <= _min_u + 1]
+                ci = _edl_rng.choice(_least_used)
+        recent_cams.append(ci)
         st = round(cur_t, 3)
         en = round(actual_dur if idx == len(valid_edl) - 1 else (cur_t + d), 3)
         dur_s = round(max(1.8, en - st), 3)
         cam_meta = cameras_out[ci]
-        if cam_meta.get("camera_type") == "vocal_closeup":
-            # Frame-1 Omni vocal sync: always start vocal close-up right at 0.0s!
-            sub_st = 0.0
+        cam_type = str(cam_meta.get("camera_type") or "wide_band").strip().lower()
+        reuse_n = cam_reuse_count[ci]
+        cam_reuse_count[ci] = reuse_n + 1
+
+        # Determine non-overlapping sub_start_sec inside the Master Clip (5s or 8s)
+        # 1st appearance (reuse_n == 0) keeps the Original Master Clip framing as-is ("original"),
+        # except Cut 1 when a dynamic opening move (pull_out / top_drop_zoom) was chosen!
+        # 2nd+ reuses apply distinct virtual camera moves so every reuse feels like a new B-cam angle!
+        _max_clip_win = max(3.6, float(cam_meta.get("clip_duration_seconds") or 5.0) - 0.3)
+        _fm_lower = " ".join(str(x).lower() for x in (cam_meta.get("featured_members") or []))
+        _lead_name_l = (cast_roster[0].get("name") or "").strip().lower() if (cast_roster and isinstance(cast_roster[0], dict)) else ""
+        _duo_has_singer = (
+            cam_type == "duo_chemistry"
+            and (
+                (_lead_name_l and _lead_name_l in _fm_lower)
+                or "vocal" in str(cam_meta.get("dominant_instrument") or "").lower()
+                or "singer" in str(cam_meta.get("image_prompt") or "").lower()
+            )
+        )
+        if (cam_type == "vocal_closeup" or _duo_has_singer) and not _is_rave_mode:
+            sub_st = 0.0 if (reuse_n % 2 == 0 or _max_clip_win < dur_s + 1.5) else min(1.4, max(0.0, _max_clip_win - dur_s))
+            _mom_low = str(e.get("musical_moment") or "").lower()
+            _is_inst_only_mom = any(k in _mom_low for k in ("intro", "instrumental", "solo", "beat build", "break")) and not any(
+                k in _mom_low for k in ("vocal", "sing", "verse", "chorus", "duet", "hook", "lyric", "harmony")
+            )
+            _spd = 1.0
+            _need_ls = (not _is_inst_only_mom) and ((lipsync_budget_used + dur_s) <= _MAX_LIPSYNC_SEC)
+            if _need_ls:
+                lipsync_budget_used += dur_s
+                # Stable native 1080p ('original') into Kling LipSync prevents facial morphing and locks mouth sync!
+                _move = "original"
+            elif idx == 0 and _open_key == "lead_pull_out":
+                _move = "pull_out"
+            else:
+                _move = "original" if reuse_n == 0 else _moves_solo[(reuse_n - 1) % len(_moves_solo)]
         else:
-            # Stay strictly inside the ultra-sharp 0.0s-3.9s window of each 4s multi-angle clip!
-            sub_st = cam_cursor[ci]
-            if sub_st + dur_s > 3.9:
-                sub_st = 0.0 if sub_st > 0.2 else min(0.6, max(0.0, 3.9 - dur_s))
-            cam_cursor[ci] = round(min(1.0, sub_st + 0.5), 3)
+            # Spread across 3 distinct non-overlapping sub-windows (0.0s, 2.2s, 4.4s on 8s clips)
+            _avail_span = max(0.0, _max_clip_win - dur_s)
+            sub_st = round((_avail_span * ((reuse_n % 3) / 2.0)) if _avail_span > 0.2 else 0.0, 3)
+            _valid_llm_moves = {
+                "original", "push_in", "pull_out", "pan_left", "pan_right",
+                "dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "dolly_out_pan_left",
+                "handheld_sway", "punch_in_left", "punch_in_right",
+                "diagonal_swoop_tl", "diagonal_swoop_tr", "top_drop_zoom", "whip_zoom_center", "mirror_crowd",
+            }
+            _llm_mv = str(e.get("camera_move") or "").strip().lower()
+            if _llm_mv not in _valid_llm_moves:
+                _llm_mv = ""
+            # Enforce non-negotiable safety guardrails on LLM-chosen move:
+            # 1) Never mirror_crowd on any shot showing band members
+            if _llm_mv == "mirror_crowd" and (cam_type != "crowd" or bool(cam_meta.get("featured_members"))):
+                _llm_mv = "dolly_in_pan_right"
+            # 2) Never deep-crop tiny distant faces on wide full-band shots
+            if cam_type in {"wide_band", "climax_orbit", "climax_crane"} and _llm_mv in {
+                "whip_zoom_center", "diagonal_swoop_tl", "diagonal_swoop_tr", "top_drop_zoom", "punch_in_left", "punch_in_right",
+            }:
+                _llm_mv = _clx_rng.choice(["dolly_in_pan_right", "dolly_in_pan_left", "dolly_out_pan_right", "push_in", "pull_out"])
+            if idx == 0 and _open_key == "arena_back_long":
+                _move = _clx_rng.choice(["top_drop_zoom", "diagonal_swoop_tl", "push_in"])
+            elif reuse_n == 0:
+                _move = "original"
+            elif _llm_mv and _llm_mv != "original":
+                # Honor Gemini's audio-directed camera_move combination!
+                _move = _llm_mv
+            elif cam_type == "mythic_vfx":
+                _move = _moves_climax[(reuse_n - 1) % len(_moves_climax)]
+            elif cam_type in {"climax_crane", "climax_orbit"} or (actual_dur > 60.0 and (st / max(1.0, actual_dur)) >= 0.65):
+                _move = _moves_climax[(reuse_n - 1) % len(_moves_climax)]
+            elif cam_type == "crowd" and not (cam_meta.get("featured_members") or []):
+                # mirror_crowd is ONLY safe on pure audience-only crowd shots (NEVER flip band members on stage!)
+                _move = _moves_crowd[(reuse_n - 1) % len(_moves_crowd)]
+            elif cam_type in {"instrument", "duo_chemistry", "interior_stage"}:
+                _move = _moves_solo[(reuse_n - 1) % len(_moves_solo)]
+            else:
+                _move = _moves_wide[(reuse_n - 1) % len(_moves_wide)]
+            # Devotional Epic gives lush 0.78x cinematic slow-motion ONLY to non-vocal mythic VFX spectacle shots!
+            if _is_devotional_epic and cam_type in {"mythic_vfx", "climax_crane", "climax_orbit"}:
+                _spd = 0.78
+            else:
+                _spd = 1.0 if reuse_n == 0 else _speed_cycle[(idx + reuse_n) % len(_speed_cycle)]
+            _need_ls = False
+
+        # Progressive 5-Act live light-show color grade (or Storm & Fire blockbuster grade for Devotional Epic!)
+        if _is_devotional_epic:
+            _act_grade = "storm_fire"
+        else:
+            _prog = st / max(1.0, actual_dur)
+            if _prog < 0.18:
+                _act_grade = "act1_cobalt"
+            elif _prog < 0.42:
+                _act_grade = "act2_amber"
+            elif _prog < 0.68:
+                _act_grade = "act3_magenta"
+            elif _prog < 0.86:
+                _act_grade = "act4_gold"
+            else:
+                _act_grade = "act5_finale"
+
         edl_out.append(
             {
                 "cut_index": idx,
                 "camera_index": ci,
                 "camera_id": cam_meta.get("camera_id"),
-                "camera_type": cam_meta.get("camera_type"),
+                "camera_type": cam_type,
                 "start_sec": st,
                 "end_sec": en,
                 "duration_sec": dur_s,
                 "sub_start_sec": round(sub_st, 3),
+                "camera_move": _move,
+                "act_grade": _act_grade,
+                "speed_nudge": _spd,
+                "needs_lipsync": _need_ls,
                 "musical_moment": str(e.get("musical_moment") or "").strip(),
             }
         )

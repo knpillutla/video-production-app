@@ -26,6 +26,10 @@ x-app: &app
       source: ${MUSICSTUDIO_PROVIDER_CONFIG_PATH:-./providers.local.json}
       target: /run/musicstudio/providers.json
       read_only: true
+    - type: bind
+      source: ${MUSICSTUDIO_VAST_SETUP_PATH:-../vast-ai-setup}
+      target: /run/vast-setup
+      read_only: true
   depends_on:
     migrate:
       condition: service_completed_successfully
